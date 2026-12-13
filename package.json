@@ -1,0 +1,13 @@
+{
+  "name": "autobots-dev-office",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Prompt-driven bot developer office with local agent backend",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

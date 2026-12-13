@@ -1,0 +1,14 @@
+{
+  "botModels": {
+    "DIRECTOR": "swe-2-1-low",
+    "ORACLE": "swe-2-1-low",
+    "FLOW": "swe-2-1-low",
+    "PIXEL": "swe-2-1-low",
+    "FORGE": "swe-2-1-medium",
+    "SENTRY": "swe-2-1-low",
+    "SHIELD": "swe-2-1-low",
+    "SCRIBE": "swe-2-1-low",
+    "DEPLOY": "swe-2-1-low"
+  },
+  "allowNetworkImages": true
+}

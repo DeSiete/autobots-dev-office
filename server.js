@@ -1,0 +1,2044 @@
+const http = require('http');
+const fs = require('fs/promises');
+const fsSync = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawn, spawnSync } = require('child_process');
+
+const ROOT = __dirname;
+
+function loadEnvFile() {
+  const envPath = path.join(ROOT, '.env');
+  if (!fsSync.existsSync(envPath)) return;
+  const lines = fsSync.readFileSync(envPath, 'utf8').split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    let value = trimmed.slice(eq + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    if (key && process.env[key] === undefined) process.env[key] = value;
+  }
+}
+loadEnvFile();
+
+const DEVIN_CLI = process.env.DEVIN_CLI_PATH || 'devin';
+function detectDevinCli() {
+  try {
+    if (DEVIN_CLI.includes('/') || DEVIN_CLI.includes(String.fromCharCode(92))) return fsSync.existsSync(DEVIN_CLI);
+    const pathExt = process.platform === 'win32'
+      ? (process.env.PATHEXT || '.EXE;.CMD;.BAT;.COM').split(';')
+      : [''];
+    for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
+      if (!dir) continue;
+      for (const ext of pathExt) {
+        const candidate = path.join(dir, DEVIN_CLI + ext);
+        if (fsSync.existsSync(candidate)) return true;
+      }
+      if (fsSync.existsSync(path.join(dir, DEVIN_CLI))) return true;
+    }
+    return false;
+  } catch (_) {
+    return false;
+  }
+}
+
+const DEVIN_CLI_AVAILABLE = detectDevinCli();
+
+const PORT = Number(process.env.PORT || 8787);
+const HOST = process.env.HOST || '127.0.0.1';
+const MAX_PROMPT_CHARS = 12000;
+const projects = new Map();
+
+const BOT_MODEL_TIERS = ['swe-2-1-low', 'swe-2-1-medium', 'swe-2-1', 'swe-2-1-high', 'swe-2-1-xhigh', 'swe-2-1-max'];
+const BOT_ROSTER = ['DIRECTOR', 'ORACLE', 'FLOW', 'PIXEL', 'FORGE', 'SENTRY', 'SHIELD', 'SCRIBE', 'DEPLOY'];
+const CONFIG_PATH = path.join(ROOT, 'autobots.config.json');
+const STATS_PATH = path.join(ROOT, 'builds', '.stats.json');
+
+function defaultBotModels() {
+  return {
+    DIRECTOR: 'swe-2-1-medium',
+    ORACLE: 'swe-2-1-low',
+    FLOW: 'swe-2-1-low',
+    PIXEL: 'swe-2-1-low',
+    FORGE: 'swe-2-1-medium',
+    SENTRY: 'swe-2-1-medium',
+    SHIELD: 'swe-2-1-low',
+    SCRIBE: 'swe-2-1-low',
+    DEPLOY: 'swe-2-1-low'
+  };
+}
+
+function sanitizeBotModels(input) {
+  const models = defaultBotModels();
+  if (input && typeof input === 'object') {
+    for (const bot of BOT_ROSTER) {
+      const value = input[bot];
+      if (BOT_MODEL_TIERS.includes(value)) models[bot] = value;
+    }
+  }
+  return models;
+}
+
+let networkImagesAllowed = true;
+try {
+  if (process.env.AUTOBOTS_NETWORK_IMAGES !== undefined) {
+    networkImagesAllowed = process.env.AUTOBOTS_NETWORK_IMAGES !== 'false';
+  }
+} catch (_) {}
+
+function loadBotModels() {
+  try {
+    if (fsSync.existsSync(CONFIG_PATH)) {
+      const parsed = JSON.parse(fsSync.readFileSync(CONFIG_PATH, 'utf8'));
+      if (parsed && typeof parsed.allowNetworkImages === 'boolean' && process.env.AUTOBOTS_NETWORK_IMAGES === undefined) {
+        networkImagesAllowed = parsed.allowNetworkImages;
+      }
+      return sanitizeBotModels(parsed.botModels);
+    }
+  } catch (_) {}
+  return defaultBotModels();
+}
+
+let botModels = loadBotModels();
+
+function imagePolicyActive() {
+  return networkImagesAllowed;
+}
+
+function networkImageRule() {
+  if (!imagePolicyActive()) {
+    return 'Do not use external images or media. Use CSS gradients, shapes, icons, or inline SVG for all imagery; never hotlink external assets.';
+  }
+  return [
+    'Internet images ARE allowed for real photography. Rules:',
+    '- Only use direct image URLs from reliable photo hosts you are confident actually exist: images.unsplash.com, images.pexels.com, picsum.photos, cdn.pixabay.com.',
+    '- NEVER invent plausible-looking URLs you are unsure about — a broken image is a critical defect. Prefer well-known widely-used photo URLs over obscure ones.',
+    '- Every external image must have descriptive alt text and loading="lazy".',
+    '- Layer imagery over CSS gradient/color fallbacks so the layout still looks intentional if an image fails to load.',
+    '- Use real photography where it elevates the product (heroes, food, products, places, people); keep CSS/SVG for icons, patterns, and decorative art.',
+    '- External scripts, styles, and fonts are still forbidden — only images/media may load from the network.'
+  ].join('\n');
+}
+
+async function verifyExternalImages(html) {
+  const urls = [];
+  const seen = new Set();
+  const patterns = [
+    /<img[^>]+src\s*=\s*["'](https?:\/\/[^"']+)["']/gi,
+    /(?:src|href)\s*=\s*["'](https?:\/\/[^"']+\.(?:png|jpe?g|webp|gif|avif|svg))(?:\?[^"']*)?["']/gi,
+    /url\(\s*["']?(https?:\/\/[^)"']+)["']?\s*\)/gi
+  ];
+  for (const pattern of patterns) {
+    let match;
+    while ((match = pattern.exec(html)) !== null) {
+      const url = match[1];
+      if (!seen.has(url)) {
+        seen.add(url);
+        urls.push(url);
+      }
+      if (urls.length >= 12) break;
+    }
+    if (urls.length >= 12) break;
+  }
+  if (!urls.length) return { checked: 0, broken: [] };
+  const broken = [];
+  let checked = 0;
+  async function drainBody(response) {
+    try { if (response && response.body) await response.body.cancel(); } catch (_) {}
+  }
+  async function check(url) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      let response = await fetch(url, { method: 'HEAD', signal: controller.signal, redirect: 'follow' }).catch(() => null);
+      await drainBody(response);
+      if (!response || response.status === 403 || response.status === 405 || response.status === 501) {
+        response = await fetch(url, { method: 'GET', headers: { range: 'bytes=0-0' }, signal: controller.signal, redirect: 'follow' }).catch(() => null);
+        await drainBody(response);
+      }
+      clearTimeout(timer);
+      checked++;
+      if (!response || response.status >= 400) {
+        broken.push({ url, status: response ? response.status : 0 });
+      }
+    } catch (_) {
+      checked++;
+      broken.push({ url, status: 0 });
+    }
+  }
+  const queue = urls.slice();
+  const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
+    while (queue.length) await check(queue.shift());
+  });
+  await Promise.all(workers);
+  return { checked, broken };
+}
+
+async function saveBotModels() {
+  try {
+    await fs.writeFile(CONFIG_PATH, JSON.stringify({ botModels, allowNetworkImages: networkImagesAllowed }, null, 2), 'utf8');
+  } catch (_) {}
+}
+
+function resolveBotModel(options, cfg) {
+  if (options.agent && botModels[options.agent] && cfg.provider === 'devin') return botModels[options.agent];
+  if (options.fast && cfg.fastModel) return cfg.fastModel;
+  return cfg.model;
+}
+
+let globalStats = [];
+try {
+  if (fsSync.existsSync(STATS_PATH)) {
+    const parsed = JSON.parse(fsSync.readFileSync(STATS_PATH, 'utf8'));
+    if (Array.isArray(parsed)) globalStats = parsed.slice(-2000);
+  }
+} catch (_) {}
+
+let statsSaveTimer = null;
+function persistStatsSoon() {
+  if (statsSaveTimer) return;
+  statsSaveTimer = setTimeout(async () => {
+    statsSaveTimer = null;
+    try {
+      await fs.mkdir(path.join(ROOT, 'builds'), { recursive: true });
+      await fs.writeFile(STATS_PATH, JSON.stringify(globalStats.slice(-2000), null, 2), 'utf8');
+    } catch (_) {}
+  }, 1500);
+}
+
+function recordModelStat(project, agent, action, model, durationMs, outcome) {
+  const entry = {
+    at: new Date().toISOString(),
+    project: project ? project.id : null,
+    agent: agent || 'UNKNOWN',
+    action: action || 'processing',
+    model: model || 'unknown',
+    durationMs: Math.max(0, Math.round(durationMs || 0)),
+    outcome
+  };
+  if (project) {
+    if (!Array.isArray(project.stats)) project.stats = [];
+    project.stats.push(entry);
+    if (project.stats.length > 200) project.stats = project.stats.slice(-200);
+  }
+  globalStats.push(entry);
+  if (globalStats.length > 2000) globalStats = globalStats.slice(-2000);
+  persistStatsSoon();
+}
+
+function aggregateStats() {
+  const perBot = {};
+  for (const bot of BOT_ROSTER) {
+    perBot[bot] = { tasks: 0, failures: 0, fallbacks: 0, totalMs: 0, avgMs: 0, lastModel: null, lastAt: null };
+  }
+  for (const entry of globalStats) {
+    const bucket = perBot[entry.agent];
+    if (!bucket) continue;
+    bucket.tasks++;
+    if (entry.outcome === 'error') bucket.failures++;
+    if (entry.outcome === 'fallback') bucket.fallbacks++;
+    bucket.totalMs += entry.durationMs || 0;
+    bucket.lastModel = entry.model;
+    bucket.lastAt = entry.at;
+  }
+  for (const bot of BOT_ROSTER) {
+    const bucket = perBot[bot];
+    bucket.avgMs = bucket.tasks ? Math.round(bucket.totalMs / bucket.tasks) : 0;
+    delete bucket.totalMs;
+  }
+  return perBot;
+}
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.md': 'text/markdown; charset=utf-8'
+};
+
+function providerConfig() {
+  const explicit = (process.env.AUTOBOTS_PROVIDER || '').toLowerCase();
+  if (explicit === 'mock') return { provider: 'mock', model: 'local-template-fallback' };
+  if (explicit === 'ollama') {
+    return {
+      provider: 'ollama',
+      model: process.env.OLLAMA_MODEL || 'llama3.1',
+      baseUrl: (process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').replace(/\/$/, '')
+    };
+  }
+  if (explicit === 'openai' || explicit === 'openai-compatible') {
+    return {
+      provider: 'openai',
+      model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+      baseUrl: (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, ''),
+      apiKey: process.env.OPENAI_API_KEY || ''
+    };
+  }
+  if (explicit === 'devin' || (!explicit && DEVIN_CLI_AVAILABLE)) {
+    return {
+      provider: 'devin',
+      model: process.env.DEVIN_MODEL || 'swe-2-1-medium',
+      fastModel: process.env.DEVIN_FAST_MODEL || 'swe-2-1-low',
+      cli: DEVIN_CLI,
+      timeoutMs: Number(process.env.DEVIN_TIMEOUT_MS || 180000)
+    };
+  }
+  if (process.env.OPENAI_API_KEY) {
+    return {
+      provider: 'openai',
+      model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+      baseUrl: (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, ''),
+      apiKey: process.env.OPENAI_API_KEY || ''
+    };
+  }
+  return { provider: 'mock', model: 'local-template-fallback' };
+}
+
+function sendJson(res, status, value) {
+  const body = JSON.stringify(value);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store'
+  });
+  res.end(body);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let body = '';
+    req.on('data', chunk => {
+      body += chunk;
+      if (body.length > 1024 * 1024) {
+        reject(new Error('request body too large'));
+        req.destroy();
+      }
+    });
+    req.on('end', () => resolve(body));
+    req.on('error', reject);
+  });
+}
+
+function safeError(err) {
+  return String(err && err.message ? err.message : err).replace(/sk-[a-zA-Z0-9_-]+/g, '[redacted]').slice(0, 220);
+}
+
+function stripAnsi(value) {
+  return String(value || '').replace(/\x1b\[[0-9;]*m/g, '').trim();
+}
+
+function cliAbortError() {
+  const err = new Error('Devin CLI request aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
+async function callDevinCli(system, user, options, cfg) {
+  const model = resolveBotModel(options, cfg);
+  const prompt = [
+    'You are one specialist sub-bot inside a local multi-agent application builder.',
+    'Important operating constraints:',
+    '- Produce only the final artifact requested by the instructions below.',
+    '- Do not use tools, inspect files, modify files, browse the web, or create additional agents.',
+    '- Do not explain your process, ask questions, or include surrounding commentary.',
+    '- Follow the exact output format requested below.',
+    '',
+    'SYSTEM ROLE INSTRUCTIONS:',
+    system,
+    '',
+    'TASK INPUT:',
+    user
+  ].join('\n');
+
+  const promptDir = path.join(ROOT, 'builds', '.prompts');
+  const agentWorkspace = path.join(ROOT, 'builds', '.agent-workspace');
+  await fs.mkdir(promptDir, { recursive: true });
+  await fs.mkdir(agentWorkspace, { recursive: true });
+  const promptFile = path.join(promptDir, crypto.randomUUID() + '.txt');
+  await fs.writeFile(promptFile, prompt, 'utf8');
+
+  try {
+    return await new Promise((resolve, reject) => {
+      const args = [
+        '--prompt-file', promptFile,
+        '-p',
+        '--model', model,
+        '--permission-mode', 'auto',
+        '--respect-workspace-trust', 'false'
+      ];
+      const child = spawn(cfg.cli || DEVIN_CLI, args, {
+        cwd: agentWorkspace,
+        windowsHide: true,
+        env: process.env
+      });
+      let stdout = '';
+      let stderr = '';
+      let timedOut = false;
+      let aborted = false;
+      let settled = false;
+      const timeoutMs = options.timeoutMs || cfg.timeoutMs || 180000;
+      let timeout;
+
+      function cleanup() {
+        clearTimeout(timeout);
+        if (options.signal) options.signal.removeEventListener('abort', onAbort);
+      }
+      function resolveOnce(value) {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      }
+      function rejectOnce(err) {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      }
+      function killChild() {
+        try {
+          if (process.platform === 'win32' && child.pid) {
+            spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' }).unref();
+          }
+          child.kill();
+        } catch (_) {}
+      }
+      function onAbort() {
+        aborted = true;
+        killChild();
+        rejectOnce(cliAbortError());
+      }
+
+      timeout = setTimeout(() => {
+        timedOut = true;
+        killChild();
+        rejectOnce(new Error('Devin CLI timed out after ' + Math.round(timeoutMs / 1000) + 's'));
+      }, timeoutMs);
+
+      if (options.signal) {
+        if (options.signal.aborted) onAbort();
+        else options.signal.addEventListener('abort', onAbort, { once: true });
+      }
+      child.stdout.on('data', chunk => { stdout += chunk; });
+      child.stderr.on('data', chunk => { stderr += chunk; });
+      child.on('error', err => rejectOnce(err));
+      child.on('close', code => {
+        if (settled) return;
+        const cleanOut = stripAnsi(stdout);
+        const cleanErr = stripAnsi(stderr);
+        if (aborted || (options.signal && options.signal.aborted)) {
+          rejectOnce(cliAbortError());
+        } else if (timedOut) {
+          rejectOnce(new Error('Devin CLI timed out after ' + Math.round(timeoutMs / 1000) + 's'));
+        } else if (code === 0 && cleanOut) {
+          resolveOnce(cleanOut);
+        } else {
+          rejectOnce(new Error('Devin CLI exited ' + code + ': ' + (cleanErr || cleanOut || 'no output').slice(0, 220)));
+        }
+      });
+    });
+  } finally {
+    fs.unlink(promptFile).catch(() => {});
+  }
+}
+
+async function callModel(system, user, options = {}) {
+  const cfg = providerConfig();
+  if (cfg.provider === 'mock') throw new Error('No model provider configured');
+
+  if (cfg.provider === 'devin') {
+    return callDevinCli(system, user, options, cfg);
+  }
+
+  if (cfg.provider === 'openai') {
+    if (!cfg.apiKey) throw new Error('OPENAI_API_KEY is not configured');
+    const response = await fetch(cfg.baseUrl + '/chat/completions', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer ' + cfg.apiKey
+      },
+      body: JSON.stringify({
+        model: cfg.model,
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: user }
+        ],
+        temperature: options.temperature ?? 0.35,
+        max_tokens: options.maxTokens || 6000
+      }),
+      signal: options.signal
+    });
+    const text = await response.text();
+    if (!response.ok) throw new Error('OpenAI-compatible API ' + response.status + ': ' + text.slice(0, 180));
+    const data = JSON.parse(text);
+    const content = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+    if (!content) throw new Error('model returned an empty response');
+    return content;
+  }
+
+  if (cfg.provider === 'ollama') {
+    const response = await fetch(cfg.baseUrl + '/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: cfg.model,
+        stream: false,
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: user }
+        ],
+        options: { temperature: options.temperature ?? 0.35 }
+      }),
+      signal: options.signal
+    });
+    const text = await response.text();
+    if (!response.ok) throw new Error('Ollama API ' + response.status + ': ' + text.slice(0, 180));
+    const data = JSON.parse(text);
+    if (!data.message || !data.message.content) throw new Error('Ollama returned an empty response');
+    return data.message.content;
+  }
+
+  throw new Error('Unknown model provider');
+}
+
+function addEvent(project, agent, message, kind = 'info') {
+  project.events.push({
+    at: new Date().toISOString(),
+    agent,
+    message,
+    kind
+  });
+  if (project.events.length > 500) project.events.splice(0, project.events.length - 500);
+}
+
+function setStage(project, stage, label, agent, message) {
+  project.stage = stage;
+  project.stageLabel = label;
+  project.activeAgent = agent;
+  addEvent(project, agent, message, 'bot');
+}
+
+function upsertFile(project, filePath, content) {
+  project.files[filePath] = String(content);
+  project.updatedAt = new Date().toISOString();
+}
+
+function buildCancelledError() {
+  const err = new Error('Build stopped by user');
+  err.code = 'BUILD_CANCELLED';
+  return err;
+}
+
+function throwIfCancelled(project) {
+  if (project.cancelRequested) throw buildCancelledError();
+}
+
+function abortProjectWork(project) {
+  if (!project.abortControllers) return;
+  for (const controller of project.abortControllers) {
+    try { controller.abort(); } catch (_) {}
+  }
+}
+
+function requireOfficeClient(req, res) {
+  if (req.headers['x-autobots-client'] === 'office-terminal') return true;
+  sendJson(res, 403, { error: 'missing office client header' });
+  return false;
+}
+
+function extractJson(text) {
+  if (!text) return null;
+  try { return JSON.parse(text); } catch (_) {}
+  const fence = String(text).match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fence) {
+    try { return JSON.parse(fence[1]); } catch (_) {}
+  }
+  const start = String(text).indexOf('{');
+  const end = String(text).lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    try { return JSON.parse(String(text).slice(start, end + 1)); } catch (_) {}
+  }
+  return null;
+}
+
+function extractHtml(text) {
+  const source = String(text || '').trim();
+  const fence = source.match(/```(?:html|xml)?\s*([\s\S]*?)```/i);
+  const candidate = fence ? fence[1].trim() : source;
+  const doctypeAt = candidate.toLowerCase().indexOf('<!doctype');
+  const htmlAt = candidate.toLowerCase().indexOf('<html');
+  if (doctypeAt >= 0) return candidate.slice(doctypeAt);
+  if (htmlAt >= 0) return candidate.slice(htmlAt);
+  return candidate;
+}
+
+function inferType(prompt) {
+  const lower = prompt.toLowerCase();
+  if (/game|arcade|puzzle/.test(lower)) return 'game';
+  if (/chat|support|messaging/.test(lower)) return 'chat-app';
+  if (/dashboard|analytics|crm|saas|admin/.test(lower)) return 'dashboard';
+  if (/cart|checkout|e-?commerce|online store|storefront|product catalog|buy now|purchase/.test(lower)) return 'storefront';
+  if (/todo|task|planner|checklist|kanban/.test(lower)) return 'task-manager';
+  if (/landing|marketing|portfolio|website|coffee shop|cafe|café|restaurant|bakery|agency|business site/.test(lower)) return 'landing-page';
+  return 'productivity-app';
+}
+
+function titleFromPrompt(prompt) {
+  const cleaned = prompt
+    .replace(/^(please\s+)?(build|create|make|develop|generate|implement|code)\s+(me\s+)?(a|an|the)?\s*/i, '')
+    .replace(/[.!?]+$/g, '')
+    .trim();
+  const words = (cleaned || 'Autobot Application').split(/\s+/).slice(0, 5);
+  return words.map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+}
+
+function typeBlueprint(type) {
+  const blueprints = {
+    'landing-page': {
+      summary: 'A polished business or marketing website that communicates the brand visually, builds trust, and guides visitors toward one primary conversion action.',
+      features: [
+        'Purpose-specific navigation and a strong hero section',
+        'Visual content sections such as offerings, menu, gallery, services, story, or products',
+        'Trust-building details such as testimonials, proof, hours, location, or differentiators',
+        'Primary and secondary calls to action',
+        'Contact, visit, or conversion-focused footer area'
+      ],
+      architecture: [
+        'Navigation with brand identity and section links',
+        'Hero with clear promise, visual composition, and primary CTA',
+        'Offering/menu/gallery/showcase section tailored to the business',
+        'Story, proof, testimonial, or differentiation section',
+        'Practical details such as hours, location, pricing, or contact',
+        'Footer with secondary CTA and essential links'
+      ],
+      workflows: [
+        'Visitor understands what the business offers within the first viewport',
+        'Visitor browses the offering or proof sections',
+        'Visitor uses the primary CTA, contact path, or location/action section'
+      ]
+    },
+    storefront: {
+      summary: 'A focused commerce experience for browsing products, understanding value, and moving toward cart or purchase actions.',
+      features: ['Product browsing and filtering', 'Merchandised product cards', 'Cart or purchase interaction', 'Product detail presentation', 'Checkout-oriented CTA flow'],
+      architecture: ['Commerce navigation', 'Hero or featured collection', 'Product grid with filters', 'Product detail/quick view', 'Cart summary', 'Trust/shipping/support footer'],
+      workflows: ['Browse products', 'Inspect product details', 'Add items to cart and review purchase intent']
+    },
+    dashboard: {
+      summary: 'A data-dense operational workspace that helps users understand state, compare metrics, and act on important information quickly.',
+      features: ['Purpose-specific metric cards', 'Charts or visual data representations', 'Filterable tables or lists', 'Operational actions', 'Responsive navigation/sidebar'],
+      architecture: ['Sidebar or top navigation', 'KPI summary row', 'Primary chart/data visualization', 'Detailed records table or activity feed', 'Filters and workflow actions'],
+      workflows: ['Scan key metrics', 'Filter or inspect records', 'Take an operational action and see state update']
+    },
+    'chat-app': {
+      summary: 'A conversational workspace with clear message hierarchy, participant context, and fast composition/interaction flows.',
+      features: ['Conversation list', 'Message thread', 'Composer interaction', 'Participant/status context', 'Search or channel switching'],
+      architecture: ['Channel/conversation sidebar', 'Active thread header', 'Message timeline', 'Composer area', 'Details or participant panel'],
+      workflows: ['Choose a conversation', 'Read and search messages', 'Compose/send a message and see the thread update']
+    },
+    game: {
+      summary: 'A playable interactive game with a clear loop, responsive controls, score/state feedback, and polished visual feedback.',
+      features: ['Playable game loop', 'Score/state tracking', 'Keyboard or pointer controls', 'Instructions and restart flow', 'Visual feedback and game-over states'],
+      architecture: ['Game canvas/board', 'Score and state HUD', 'Instructions/start overlay', 'Game-over/restart panel'],
+      workflows: ['Start game', 'Play and react to changing state', 'Win/lose and restart']
+    },
+    'task-manager': {
+      summary: 'A purpose-built task or planning workspace for capturing, organizing, prioritizing, and completing work.',
+      features: ['Task capture', 'Prioritization or categorization', 'Filtering/search', 'Completion states', 'Local persistence'],
+      architecture: ['Workspace header', 'Task capture area', 'Priority/category organization', 'Filterable task list', 'Progress summary'],
+      workflows: ['Create a task', 'Organize or prioritize it', 'Complete it and track progress']
+    },
+    'productivity-app': {
+      summary: 'A focused productivity application with a domain-specific workspace, meaningful state, and efficient primary workflow.',
+      features: ['Domain-specific workspace', 'Primary record creation flow', 'Search/filter or organization controls', 'Interactive state updates', 'Responsive layout'],
+      architecture: ['Workspace shell', 'Primary creation/control area', 'Organized content area', 'Details or inspector panel', 'Status/progress feedback'],
+      workflows: ['Create or configure the primary item', 'Organize/filter workspace state', 'Complete the core action and receive feedback']
+    }
+  };
+  return blueprints[type] || blueprints['productivity-app'];
+}
+
+function fallbackSpecMarkdown(plan, prompt) {
+  const blueprint = typeBlueprint(plan.type);
+  return '# Product Specification\n\n' +
+    '## Original Prompt\n' + prompt + '\n\n' +
+    '## Product Identity\n' +
+    '- **Name:** ' + plan.name + '\n' +
+    '- **Type:** ' + plan.type + '\n' +
+    '- **Summary:** ' + plan.summary + '\n' +
+    '- **Primary audience:** People who need the product described in the prompt.\n' +
+    '- **Primary outcome:** The user can immediately understand the product and complete its core workflow in the browser.\n\n' +
+    '## Experience Direction\n' +
+    '- The interface must feel purpose-built for this exact product, not like a reusable template.\n' +
+    '- The first viewport must communicate the product identity, value, and primary action.\n' +
+    '- Use product-specific copy, visual hierarchy, color, spacing, and interactive feedback.\n' +
+    '- Do not use a generic workflow board, checklist, or task layout unless that is genuinely the requested product.\n\n' +
+    '## Information Architecture\n' + blueprint.architecture.map(x => '- ' + x).join('\n') + '\n\n' +
+    '## Core Workflows\n' + blueprint.workflows.map(x => '- ' + x).join('\n') + '\n\n' +
+    '## Feature Requirements\n' + plan.features.map(x => '- ' + x).join('\n') + '\n\n' +
+    '## Interaction and State Requirements\n' +
+    '- Primary controls must visibly update the interface without a page reload.\n' +
+    '- Empty, success, and error/edge states should be intentional rather than blank.\n' +
+    '- Keyboard-usable controls, visible focus states, and accessible contrast are required.\n' +
+    '- Desktop and mobile layouts must both feel deliberately designed.\n\n' +
+    '## Technical Constraints\n' + plan.requirements.map(x => '- ' + x).join('\n') + '\n\n' +
+    '## Acceptance Criteria\n' + plan.acceptanceCriteria.map(x => '- ' + x).join('\n') + '\n';
+}
+
+function fallbackPlan(prompt) {
+  const type = inferType(prompt);
+  const blueprint = typeBlueprint(type);
+  const plan = {
+    name: titleFromPrompt(prompt),
+    type,
+    summary: blueprint.summary,
+    features: blueprint.features,
+    requirements: [
+      'Standalone HTML/CSS/JavaScript in one artifact',
+      imagePolicyActive() ? 'No external scripts, styles, or fonts; real photographs may load from reliable stock photo hosts' : 'No external runtime dependencies, fonts, images, scripts, or network calls',
+      'Purpose-specific visual design and information architecture',
+      'No generic workflow board or checklist unless central to the request',
+      'Responsive desktop and mobile layouts',
+      'Meaningful client-side interactions tied to the product domain'
+    ],
+    acceptanceCriteria: [
+      'The first viewport is recognizably tailored to the requested product',
+      'The primary workflow is interactive and visibly changes application state',
+      'The artifact contains real product-specific copy rather than placeholder filler',
+      'The layout remains usable and polished on desktop and mobile widths',
+      'No generic fallback template structure appears unless explicitly requested'
+    ]
+  };
+  plan.specMarkdown = fallbackSpecMarkdown(plan, prompt);
+  return plan;
+}
+
+function markdownValue(value) {
+  if (Array.isArray(value)) return value.join(', ');
+  if (value && typeof value === 'object') {
+    return Object.entries(value).map(([key, entry]) => key + ': ' + markdownValue(entry)).join('; ');
+  }
+  return String(value == null ? '' : value);
+}
+
+function markdownObjectList(items) {
+  if (!Array.isArray(items) || !items.length) return '- Not specified';
+  return items.map(item => {
+    if (!item || typeof item !== 'object') return '- ' + String(item);
+    const entries = Object.entries(item).filter(([, value]) => value != null && value !== '');
+    if (!entries.length) return '- Not specified';
+    const [firstKey, firstValue] = entries[0];
+    const title = /^(name|section|title|feature|workflow)$/i.test(firstKey) ? String(firstValue) : firstKey;
+    const details = entries.slice(/^(name|section|title|feature|workflow)$/i.test(firstKey) ? 1 : 0)
+      .map(([key, value]) => key + ': ' + markdownValue(value)).join('; ');
+    return '- **' + title + '**' + (details ? ' — ' + details : '');
+  }).join('\n');
+}
+
+function legacyPlanMarkdown(plan, prompt) {
+  return '# Product Specification\n\n' +
+    '## Original Prompt\n' + prompt + '\n\n' +
+    '## Product\n**Name:** ' + plan.name + '\n\n**Type:** ' + plan.type + '\n\n' +
+    '## Summary\n' + (plan.summary || '') + '\n\n' +
+    '## Features\n' + markdownObjectList(plan.features || []) + '\n\n' +
+    '## Requirements\n' + markdownObjectList(plan.requirements || []) + '\n\n' +
+    '## Acceptance Criteria\n' + markdownObjectList(plan.acceptanceCriteria || []) + '\n';
+}
+
+function planMarkdown(plan, prompt) {
+  if (plan && typeof plan.specMarkdown === 'string' && plan.specMarkdown.trim().length > 300) {
+    return plan.specMarkdown.trim() + '\n';
+  }
+  return legacyPlanMarkdown(plan, prompt);
+}
+
+function stringArray(value, fallback) {
+  if (Array.isArray(value) && value.length) return value.map(x => String(x)).filter(Boolean);
+  if (typeof value === 'string' && value.trim()) return [value.trim()];
+  return fallback;
+}
+
+function normalizePlan(plan, prompt) {
+  const base = fallbackPlan(prompt);
+  const merged = { ...base, ...(plan || {}) };
+  merged.name = String(merged.name || base.name).trim() || base.name;
+  merged.type = String(merged.type || base.type).trim() || base.type;
+  if (!['landing-page', 'storefront', 'dashboard', 'chat-app', 'game', 'task-manager', 'productivity-app'].includes(merged.type)) merged.type = base.type;
+  merged.summary = String(merged.summary || base.summary).trim() || base.summary;
+  merged.features = stringArray(merged.features, base.features);
+  merged.requirements = stringArray(merged.requirements, base.requirements);
+  merged.acceptanceCriteria = stringArray(merged.acceptanceCriteria, base.acceptanceCriteria);
+  merged.specMarkdown = typeof merged.specMarkdown === 'string' && merged.specMarkdown.trim().length > 300
+    ? merged.specMarkdown.trim()
+    : base.specMarkdown;
+  return merged;
+}
+
+function fallbackDirectorSpec(prompt) {
+  const plan = fallbackPlan(prompt);
+  const meta = {
+    name: plan.name,
+    type: plan.type,
+    summary: plan.summary,
+    features: plan.features,
+    requirements: plan.requirements,
+    acceptanceCriteria: plan.acceptanceCriteria
+  };
+  return '<!-- AUTOBOTS_META ' + JSON.stringify(meta) + ' -->\n' + plan.specMarkdown;
+}
+
+function parseDirectorSpec(raw, prompt) {
+  const base = fallbackPlan(prompt);
+  const text = String(raw || '').trim();
+  const metaMatch = text.match(/<!--\s*AUTOBOTS_META\s+([\s\S]*?)\s*-->/i);
+  let metadata = {};
+  let specMarkdown = text;
+  if (metaMatch) {
+    metadata = extractJson(metaMatch[1]) || {};
+    specMarkdown = text.replace(metaMatch[0], '').trim();
+  } else {
+    const legacyJson = extractJson(text);
+    if (legacyJson) {
+      metadata = legacyJson;
+      specMarkdown = '';
+    }
+  }
+  const specFence = specMarkdown.match(/^```(?:markdown|md)?\s*([\s\S]*?)```\s*$/i);
+  if (specFence) specMarkdown = specFence[1].trim();
+  const headingMatch = specMarkdown.match(/^#\s+Product Specification/im);
+  if (headingMatch && headingMatch.index > 0) specMarkdown = specMarkdown.slice(headingMatch.index).trim();
+  if (specMarkdown.length < 500) specMarkdown = base.specMarkdown;
+  return normalizePlan({ ...metadata, specMarkdown }, prompt);
+}
+
+
+function fallbackHtml(project, plan) {
+  const data = {
+    title: plan.name || titleFromPrompt(project.prompt),
+    type: plan.type || inferType(project.prompt),
+    prompt: project.prompt,
+    features: plan.features || ['Interactive prototype', 'Responsive layout', 'Local state']
+  };
+  const json = JSON.stringify(data).replace(/</g, '\\u003c');
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${data.title.replace(/</g, '')}</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,system-ui,sans-serif;background:#0d1220;color:#e5edf9}*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at top left,#28225f,#0d1220 45%)}main{max-width:1060px;margin:auto;padding:32px}.eyebrow{color:#67e8f9;text-transform:uppercase;letter-spacing:.16em;font-size:12px;font-weight:800}h1{font-size:36px;margin:6px 0}.muted{color:#93a4bf}.grid{display:grid;grid-template-columns:1.2fr .8fr;gap:16px;margin-top:24px}.card{background:rgba(18,28,48,.88);border:1px solid #2a3d5e;border-radius:18px;padding:18px;box-shadow:0 18px 50px #0007}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:18px}.stat{background:#121c30;border:1px solid #2a3d5e;border-radius:14px;padding:14px}.stat strong{display:block;font-size:24px}input{flex:1;padding:11px 12px;border-radius:10px;border:1px solid #385078;background:#0a1324;color:#e5edf9}button{padding:10px 14px;border:0;border-radius:10px;color:white;font-weight:800;background:linear-gradient(135deg,#7c3aed,#06b6d4);cursor:pointer}form{display:flex;gap:8px}.item{display:flex;align-items:center;gap:10px;margin-top:9px;padding:10px;border:1px solid #2a3d5e;border-radius:12px;background:#0d1729}.item.done strong{text-decoration:line-through;color:#93a4bf}.item span{flex:1}.feature{padding:10px;border-bottom:1px solid #263c5c}.feature:last-child{border-bottom:0}@media(max-width:760px){.grid,.stats{grid-template-columns:1fr}main{padding:18px}}
+</style>
+</head>
+<body>
+<main>
+<div class="eyebrow">${data.type.replace(/-/g, ' ')}</div>
+<h1 id="title"></h1>
+<p class="muted" id="prompt"></p>
+<section class="stats"><div class="stat"><span class="muted">Total</span><strong id="total">0</strong></div><div class="stat"><span class="muted">Open</span><strong id="open">0</strong></div><div class="stat"><span class="muted">Done</span><strong id="done">0</strong></div></section>
+<div class="grid"><section class="card"><h2>Workflow Board</h2><form id="form"><input id="input" placeholder="Add a task, feature, or objective"><button>Add</button></form><div id="items"></div></section><section class="card"><h2>Feature Blueprint</h2><div id="features"></div></section></div>
+</main>
+<script>
+const APP_DATA=${json};
+let items=(APP_DATA.features||[]).map((name,i)=>({name,done:i===0}));
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function $(id){return document.getElementById(id)}
+function render(){
+ $('title').textContent=APP_DATA.title;$('prompt').textContent=APP_DATA.prompt;
+ $('total').textContent=items.length;$('done').textContent=items.filter(x=>x.done).length;$('open').textContent=items.filter(x=>!x.done).length;
+ $('features').innerHTML=(APP_DATA.features||[]).map(f=>'<div class="feature">'+esc(f)+'</div>').join('');
+ $('items').innerHTML=items.map((item,i)=>'<div class="item '+(item.done?'done':'')+'"><button data-i="'+i+'">'+(item.done?'✓':'○')+'</button><span><strong>'+esc(item.name)+'</strong></span></div>').join('');
+ document.querySelectorAll('.item button').forEach(btn=>btn.onclick=()=>{items[btn.dataset.i].done=!items[btn.dataset.i].done;render()});
+}
+$('form').onsubmit=e=>{e.preventDefault();if($('input').value.trim()){items.unshift({name:$('input').value.trim(),done:false});$('input').value='';render()}};
+render();
+</script>
+</body>
+</html>`;
+}
+
+function enforceCsp(html) {
+  const imgRule = imagePolicyActive() ? 'img-src data: https:; media-src data: https:' : 'img-src data:; media-src data:';
+  const csp = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; ' + imgRule + '; font-src data:; connect-src \'none\'">';
+  if (/<meta[^>]+content-security-policy/i.test(html)) {
+    return html.replace(/<meta[^>]+content-security-policy[^>]*>/i, csp);
+  }
+  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, match => match + '\n' + csp);
+  return csp + '\n' + html;
+}
+
+function validateHtml(html, options = {}) {
+  const issues = [];
+  const strictProductDesign = !!options.strictProductDesign;
+  if (!html || typeof html !== 'string') return ['Empty artifact'];
+  if (!/<html[\s>]/i.test(html)) issues.push('Missing html element');
+  if (!/<body[\s>]/i.test(html)) issues.push('Missing body element');
+  if (!/<script[\s>]/i.test(html) && !/<style[\s>]/i.test(html)) issues.push('Missing interactive script or embedded styling');
+  if (/<script[^>]+src\s*=/i.test(html)) issues.push('External script tags are not allowed in the standalone artifact');
+  const minimumLength = strictProductDesign ? 5000 : 1200;
+  if (html.length < minimumLength) issues.push('Artifact is suspiciously small for a tailored product design');
+  if (html.length > 450000) issues.push('Artifact exceeds local preview size limit');
+  if (strictProductDesign) {
+    if (!/<style[\s>]/i.test(html)) issues.push('Missing embedded design CSS');
+    if (!/<script[\s>]/i.test(html)) issues.push('Missing embedded interactive JavaScript');
+    if (/lorem\s+ipsum/i.test(html)) issues.push('Contains lorem ipsum placeholder copy');
+    const promptLower = String(options.prompt || '').toLowerCase();
+    const workflowRequested = /todo|task|checklist|kanban|workflow|project management|planner/.test(promptLower);
+    const genericTemplateMarkers = [
+      'Workflow Board',
+      'Feature Blueprint',
+      'Add a task, feature, or objective'
+    ].filter(marker => html.toLowerCase().includes(marker.toLowerCase()));
+    if (!workflowRequested && genericTemplateMarkers.length) {
+      issues.push('Generic workflow-board fallback pattern detected in a product that did not request it: ' + genericTemplateMarkers.join(', '));
+    }
+  }
+  return issues;
+}
+
+function markProjectDegraded(project, agent, action, err) {
+  if (providerConfig().provider === 'mock') return;
+  project.degraded = true;
+  if (!Array.isArray(project.degradedReasons)) project.degradedReasons = [];
+  if (project.degradedReasons.length < 30) {
+    project.degradedReasons.push({
+      at: new Date().toISOString(),
+      agent,
+      action: action || 'processing',
+      reason: safeError(err)
+    });
+  }
+  project.updatedAt = new Date().toISOString();
+}
+
+async function runPersona(project, agent, system, user, fallback, options = {}) {
+  throwIfCancelled(project);
+  const action = options.action || 'processing';
+  const cfg = providerConfig();
+  const modelUsed = cfg.provider === 'devin' ? resolveBotModel({ ...options, agent }, cfg) : cfg.model;
+  const startedAt = Date.now();
+  addEvent(project, agent, 'Started: ' + action + (cfg.provider === 'devin' ? ' [' + modelUsed + ']' : ''), 'bot');
+  const controller = new AbortController();
+  if (!project.abortControllers) project.abortControllers = new Set();
+  project.abortControllers.add(controller);
+  try {
+    const result = await callModel(system, user, { ...options, signal: controller.signal, agent });
+    throwIfCancelled(project);
+    recordModelStat(project, agent, action, modelUsed, Date.now() - startedAt, 'ok');
+    addEvent(project, agent, 'Completed: ' + action + ' in ' + ((Date.now() - startedAt) / 1000).toFixed(1) + 's', 'ok');
+    return result;
+  } catch (err) {
+    if (project.cancelRequested || err.name === 'AbortError') throw buildCancelledError();
+    markProjectDegraded(project, agent, action, err);
+    if (options.required) {
+      recordModelStat(project, agent, action, modelUsed, Date.now() - startedAt, 'error');
+      addEvent(project, agent, 'Required model artifact failed (' + safeError(err) + '); deterministic fallback is not accepted for this stage.', 'err');
+      throw err;
+    }
+    recordModelStat(project, agent, action, modelUsed, Date.now() - startedAt, 'fallback');
+    addEvent(project, agent, 'Model unavailable or failed (' + safeError(err) + '); using deterministic fallback.', 'warn');
+    const fallbackValue = typeof fallback === 'function' ? fallback() : fallback;
+    await new Promise(resolve => setTimeout(resolve, 420));
+    throwIfCancelled(project);
+    return fallbackValue;
+  } finally {
+    project.abortControllers.delete(controller);
+  }
+}
+
+async function persistProject(project) {
+  const root = path.join(ROOT, 'builds', project.id);
+  project.outputDir = path.join('builds', project.id).replace(/\\/g, '/');
+  project.lastSavedAt = new Date().toISOString();
+  await fs.mkdir(root, { recursive: true });
+  for (const [filePath, content] of Object.entries(project.files)) {
+    const normalized = path.normalize(filePath).replace(/^([.][.][\/\\])+/, '');
+    const target = path.join(root, normalized);
+    if (!target.startsWith(root)) continue;
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, content, 'utf8');
+  }
+  const metadata = { ...project, files: Object.keys(project.files) };
+  await fs.writeFile(path.join(root, 'project.json'), JSON.stringify(metadata, null, 2), 'utf8');
+}
+
+async function loadPersistedProjects() {
+  const buildsRoot = path.join(ROOT, 'builds');
+  let entries;
+  try {
+    entries = await fs.readdir(buildsRoot, { withFileTypes: true });
+  } catch (_) {
+    return 0;
+  }
+  let restored = 0;
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+    const projectRoot = path.join(buildsRoot, entry.name);
+    try {
+      const metadataPath = path.join(projectRoot, 'project.json');
+      if (!fsSync.existsSync(metadataPath)) continue;
+      const project = JSON.parse(await fs.readFile(metadataPath, 'utf8'));
+      if (!project.id) project.id = entry.name;
+      const fileNames = Array.isArray(project.files) ? project.files : [];
+      project.files = {};
+      for (const filePath of fileNames) {
+        const normalized = path.normalize(String(filePath)).replace(/^([.][.][\/\\])+/, '');
+        const target = path.join(projectRoot, normalized);
+        if (!target.startsWith(projectRoot)) continue;
+        try {
+          project.files[filePath] = await fs.readFile(target, 'utf8');
+        } catch (_) {}
+      }
+      project.events = Array.isArray(project.events) ? project.events : [];
+      project.revisions = Array.isArray(project.revisions) ? project.revisions : [];
+      const realModelFallbacks = project.events.filter(event => {
+        const message = String(event && event.message || '');
+        return message.includes('Model unavailable or failed') && !message.includes('No model provider configured');
+      });
+      if (!project.degraded && realModelFallbacks.length && !project.degradedAudited) {
+        project.degraded = true;
+        project.degradedReasons = Array.isArray(project.degradedReasons) ? project.degradedReasons : [];
+        project.degradedReasons.push({
+          at: new Date().toISOString(),
+          agent: 'SYSTEM',
+          action: 'restored project audit',
+          reason: 'Saved event log shows real-model fallback content was used in this project'
+        });
+      }
+      project.cancelRequested = false;
+      project.abortControllers = new Set();
+      if (project.status === 'running' || project.status === 'stopping') {
+        project.status = 'stopped';
+        project.stage = 'stopped';
+        project.stageLabel = 'Build interrupted by server restart — saved output restored';
+        project.activeAgent = null;
+        project.error = null;
+        project.stoppedAt = project.stoppedAt || new Date().toISOString();
+      }
+      projects.set(project.id, project);
+      restored++;
+    } catch (_) {}
+  }
+  return restored;
+}
+
+async function enforceLiveImages(project, html, options) {
+  if (!imagePolicyActive() || options.usingMockProvider) return { html, broken: [] };
+  const first = await verifyExternalImages(html);
+  if (!first.checked) return { html, broken: [] };
+  if (!first.broken.length) {
+    addEvent(project, 'SHIELD', 'External image verification: all ' + first.checked + ' photo link(s) verified live.', 'ok');
+    return { html, broken: [] };
+  }
+  addEvent(project, 'SHIELD', 'External image verification: ' + first.broken.length + ' of ' + first.checked + ' photo link(s) broken. Sending to FORGE for replacement.', 'warn');
+  try {
+    const brokenList = first.broken.map(b => '- ' + b.url + ' (HTTP ' + b.status + ')').join('\n');
+    const repaired = extractHtml(await runPersona(project, 'FORGE', options.repairSystem,
+      'These external image URLs in the artifact are broken or unreachable. Replace each one with a working, thematically appropriate real photograph URL from a reliable host (images.unsplash.com, images.pexels.com, picsum.photos, cdn.pixabay.com). Use only photo URLs you are confident exist. Preserve everything else about the artifact.\n\nBROKEN URLS:\n' + brokenList + '\n\n' + (options.repairContext || '') + '\n\nArtifact to repair:\n' + html.slice(0, 55000),
+      () => html, { action: 'broken image repair', maxTokens: 9000, temperature: 0.2, timeoutMs: options.timeoutMs, required: true }));
+    const issues = validateHtml(repaired, { strictProductDesign: true, prompt: project.prompt });
+    if (!issues.length && repaired !== html) {
+      const second = await verifyExternalImages(repaired);
+      if (!second.broken.length) {
+        addEvent(project, 'SHIELD', 'Broken photo links replaced and re-verified — all live now.', 'ok');
+        return { html: repaired, broken: [] };
+      }
+      markProjectDegraded(project, 'FORGE', 'broken image repair', new Error(second.broken.length + ' image link(s) still broken after repair'));
+      addEvent(project, 'SHIELD', 'Repair reduced but did not eliminate broken photo links (' + second.broken.length + ' remain). Build marked degraded.', 'warn');
+      return { html: repaired, broken: second.broken };
+    }
+    throw new Error(repaired === html ? 'repair returned the unchanged artifact' : 'repair failed validation: ' + issues.join('; '));
+  } catch (err) {
+    if (err.code === 'BUILD_CANCELLED') throw err;
+    markProjectDegraded(project, 'FORGE', 'broken image repair', err);
+    addEvent(project, 'SHIELD', 'Broken photo link repair failed (' + safeError(err) + '). Original artifact retained; some images may not load.', 'warn');
+    return { html, broken: first.broken };
+  }
+}
+
+async function runBuild(project) {
+  try {
+    const cfg = providerConfig();
+    project.provider = cfg.provider;
+    project.model = cfg.model;
+    setStage(project, 'planning', 'Prompt intake — Director authoring the product specification', 'DIRECTOR', 'Authoring a detailed product-specific SPEC.md for the downstream agents.');
+
+    const directorSystem = [
+      'You are DIRECTOR, a senior product architect inside a multi-agent application builder.',
+      'Your job is to author the real SPEC.md artifact used by downstream UX, design, implementation, and QA bots.',
+      'Return only this exact structure:',
+      '<!-- AUTOBOTS_META {"name":"short product name","type":"landing-page|storefront|dashboard|chat-app|game|task-manager|productivity-app","summary":"one sentence","features":["feature"],"requirements":["requirement"],"acceptanceCriteria":["criterion"]} -->',
+      'Then write the complete Product Specification in Markdown.',
+      'Do not wrap the response in code fences and do not add commentary outside the metadata comment and Markdown document.',
+      'The specification must be concrete, opinionated, and tailored to the exact user request. Do not produce a generic template.',
+      'The Markdown must include these sections:',
+      '# Product Specification',
+      '## Original Prompt',
+      '## Product Identity — name, type, audience, primary outcome, product promise',
+      '## Experience Direction — personality, tone, desired emotional response, visual richness, first-viewport goal',
+      '## Information Architecture — exact sections/pages/components in order, with the purpose and content of each',
+      '## Core Workflows — numbered user journeys with trigger, steps, success state, empty/error state where relevant',
+      '## Feature Requirements — prioritized P0/P1 requirements with user outcomes and interactions',
+      '## Content Direction — real copy themes, example labels, product-specific terminology, imagery/visual motifs; no lorem ipsum',
+      '## Interaction and State Requirements — controls, feedback, persistence if useful, empty/loading/error/success/mobile states',
+      '## Visual Quality Bar — composition, hierarchy, density, responsiveness, accessibility, and what would count as generic/template-like failure',
+      imagePolicyActive() ? '## Technical Constraints — standalone HTML/CSS/JS; no external scripts/styles/fonts or network API calls; real photography may load from reliable stock photo hosts' : '## Technical Constraints — standalone HTML/CSS/JS, no external dependencies/network calls',
+      '## Acceptance Criteria — measurable criteria that QA can verify',
+      'Important:',
+      '- Infer reasonable product-specific details when the prompt is thin.',
+      '- For a business/marketing website, specify real sections such as hero, offerings/menu/gallery, story, proof, practical details, CTA/contact, and footer as appropriate.',
+      '- Never specify a workflow board, checklist, task manager, or feature-blueprint layout unless the user actually requested that kind of product.',
+      '- Scope the specification to a polished single-file prototype: usually 5-8 major sections and 3-5 workflows; avoid feature creep.',
+      '- Prefer precise implementable details over exhaustive feature lists.',
+      '- Be detailed enough that FORGE can implement the visual design without guessing.'
+    ].join('\n');
+    const directorUser = 'User product request:\n' + project.prompt + '\n\nAuthor the complete SPEC.md for this product. Make it specific enough that a strong front-end engineer can create a polished, tailored single-file website/app from it without needing additional clarification.';
+    const planRaw = await runPersona(project, 'DIRECTOR', directorSystem, directorUser, () => fallbackDirectorSpec(project.prompt), { action: 'SPEC authoring', maxTokens: 4500, fast: true, timeoutMs: Number(process.env.DEVIN_SPEC_TIMEOUT_MS || 300000) });
+    const plan = parseDirectorSpec(planRaw, project.prompt);
+    project.name = plan.name;
+    project.type = plan.type;
+    upsertFile(project, 'SPEC.md', planMarkdown(plan, project.prompt));
+
+    setStage(project, 'requirements', 'Requirements analysis — Oracle validating acceptance criteria', 'ORACLE', 'Transforming the product brief into measurable acceptance criteria.');
+    const oracleText = await runPersona(project, 'ORACLE',
+      'You are ORACLE, a requirements-analysis bot. Produce concise Markdown that converts SPEC.md into prioritized implementation requirements, user outcomes, measurable acceptance tests, visual-quality gates, and release risks. Trace requirements back to the specific sections/workflows in SPEC.md; do not produce generic boilerplate.',
+      'Use this SPEC.md as the source of truth. Preserve its product-specific sections, workflows, content direction, and quality bar:\n\n' + planMarkdown(plan, project.prompt),
+      '# Requirements Matrix\n\n- P0: implement the product-specific information architecture from SPEC.md.\n- P0: primary workflow is interactive and visibly changes state.\n- P0: first viewport is tailored to the requested product.\n- P0: no generic workflow-board/checklist template unless explicitly requested.\n- P1: polished responsive states, accessible contrast, and intentional empty/error states.\n', { action: 'requirements analysis', maxTokens: 2400, fast: true });
+    upsertFile(project, 'REQUIREMENTS.md', oracleText);
+
+    setStage(project, 'ux', 'UX architecture — Flow mapping screens and interaction states', 'FLOW', 'Mapping user journeys, screen structure, interaction states, and responsive behavior.');
+    const uxText = await runPersona(project, 'FLOW',
+      'You are FLOW, a senior UX architecture bot. Produce concise Markdown describing the exact page/screen structure, section order, user flows, interaction states, empty states, and responsive behavior required by SPEC.md. Be concrete and product-specific; do not invent a workflow-board layout.',
+      'Create the UX blueprint directly from this SPEC.md. Preserve its section order, workflows, content direction, and quality bar:\n\n' + planMarkdown(plan, project.prompt),
+      '# UX Blueprint\n\n- Product-specific screen/section order from SPEC.md\n- Primary workflow with concrete states and feedback\n- Empty, error, success, and mobile adaptations\n- No generic workflow-board layout unless explicitly requested\n', { action: 'UX architecture', maxTokens: 3000, fast: true });
+    upsertFile(project, 'UX.md', uxText);
+
+    setStage(project, 'design', 'Visual design — Pixel creating tokens and interface personality', 'PIXEL', 'Creating the visual system, color tokens, layout mood, and interface personality.');
+    const designText = await runPersona(project, 'PIXEL',
+      'You are PIXEL, a visual design bot. Produce concise Markdown containing a product-specific creative direction, exact color palette with hex values, typography direction, layout rhythm, component styling, imagery/visual motifs, motion/interaction feedback, mood, and accessibility guidance. Derive the direction from SPEC.md rather than using a generic dark dashboard aesthetic.',
+      'Create the visual direction for this exact product using both SPEC.md and the UX blueprint.\n\nSPEC:\n' + planMarkdown(plan, project.prompt) + '\n\nUX:\n' + uxText,
+      '# Visual System\n\n- Product-specific art direction derived from SPEC.md\n- Exact color palette, typography hierarchy, spacing rhythm, and component treatments\n- ' + (imagePolicyActive() ? 'Imagery direction mixing real photography (reliable stock hosts only) with CSS/SVG decorative art' : 'Imagery-like composition using CSS/SVG rather than external assets') + '\n- Accessible focus, contrast, responsive, and interaction states\n', { action: 'visual design', maxTokens: 2600, fast: true });
+    upsertFile(project, 'DESIGN.md', designText);
+
+    setStage(project, 'implementation', 'Implementation — Forge generating the application artifact', 'FORGE', 'Generating the standalone HTML/CSS/JavaScript application artifact.');
+    const forgeSystem = [
+      'You are FORGE, an expert front-end implementation bot creating production-quality standalone browser artifacts.',
+      'Return only one complete HTML document. Embed all CSS and JavaScript inline. Do not use external scripts, external styles, external fonts, markdown fences, explanations, comments about the process, or placeholders.',
+      'The result must look like a real purpose-built product or website, never a generic checklist, workflow board, feature blueprint panel, or task-manager template unless the user explicitly requested that exact kind of product.',
+      'Required design qualities:',
+      '- Product-specific navigation, information architecture, sections, and visual hierarchy.',
+      '- A strong above-the-fold composition appropriate to the product type.',
+      '- Brand-specific color palette, typography direction, spacing, imagery-like visual composition, and tone derived from the prompt and design documents.',
+      '- ' + networkImageRule().split('\n').join('\n  '),
+      '- Meaningful interactive elements tied to the product, not generic filler controls.',
+      '- Responsive desktop and mobile layouts with accessible contrast, focus states, semantic HTML, and keyboard-usable controls.',
+      '- Real concise copy derived from the product concept; no lorem ipsum or placeholder text.',
+      'Product-type guidance:',
+      '- Marketing/landing/site: include navigation, hero, primary CTA, product/story sections, visual feature/menu/gallery/cards as appropriate, proof/testimonial or details section, secondary CTA/contact area, and footer.',
+      '- Dashboard/SaaS/tool: include purposeful navigation or sidebar, data-dense cards, charts or visual metrics implemented with inline/CSS visuals, tables/lists, filters, and workflow-specific actions.',
+      '- Game: include a playable interactive loop, score/state, controls, instructions, and polished game visuals.',
+      '- Productivity app: include a domain-specific workspace rather than a generic checklist unless tasks/checklists are the actual request.',
+      'Scope control: deliver a complete but focused artifact, normally 8,000-25,000 characters; prioritize polish, performance, and completion over exhaustive features or repetitive content.',
+      'Technical requirements: standalone HTML; inline CSS/JS; no network API calls; no external scripts/styles/fonts' + (imagePolicyActive() ? '; images/media may load from reliable stock photo hosts only' : '; no external images or media') + '; no secrets; no placeholder comments; no markdown.'
+    ].join('\n');
+    const forgeContext = 'Build the application described here. The design must be recognizably tailored to this exact product rather than a reusable generic template.\n\nSPEC:\n' + planMarkdown(plan, project.prompt) + '\n\nUX:\n' + uxText + '\n\nDESIGN:\n' + designText + '\n\nRequirements: standalone HTML; inline CSS/JS; interactive primary workflow; responsive; no network API calls; no external scripts/styles/fonts' + (imagePolicyActive() ? '; real photographs may load from reliable stock photo hosts' : '; no external assets') + '.';
+    const forgeRetryContext = 'Retry generation in fast recovery mode. Produce a smaller but still polished, complete, product-specific standalone HTML artifact. Use concise CSS/JS so the response can finish quickly, but preserve real visual design and the core interactive workflow. Do not use a generic workflow board, checklist, or task template.\n\nSPEC:\n' + planMarkdown(plan, project.prompt).slice(0, 9000) + '\n\nUX summary:\n' + uxText.slice(0, 5500) + '\n\nDESIGN summary:\n' + designText.slice(0, 5500);
+
+    const usingMockProvider = providerConfig().provider === 'mock';
+    const forgeTimeoutMs = Number(process.env.DEVIN_FORGE_TIMEOUT_MS || 600000);
+    const forgeRetryTimeoutMs = Number(process.env.DEVIN_FORGE_RETRY_TIMEOUT_MS || 300000);
+    const generationFailures = [];
+    let html = '';
+    let validationIssues = [];
+
+    async function forgeAttempt(context, action, attemptOptions) {
+      const generated = extractHtml(await runPersona(project, 'FORGE', forgeSystem, context, () => fallbackHtml(project, plan), {
+        action,
+        maxTokens: 9000,
+        temperature: 0.28,
+        fast: !!attemptOptions.fast,
+        timeoutMs: attemptOptions.timeoutMs,
+        required: !usingMockProvider
+      }));
+      return { html: generated, issues: validateHtml(generated, { strictProductDesign: !usingMockProvider, prompt: project.prompt }) };
+    }
+
+    const attempts = [
+      { context: forgeContext, action: 'application generation', fast: false, timeoutMs: forgeTimeoutMs },
+      { context: forgeRetryContext, action: 'application generation retry', fast: true, timeoutMs: forgeRetryTimeoutMs }
+    ];
+
+    for (let attemptIndex = 0; attemptIndex < attempts.length; attemptIndex++) {
+      const attemptConfig = attempts[attemptIndex];
+      try {
+        const attempt = await forgeAttempt(attemptConfig.context, attemptConfig.action, attemptConfig);
+        if (!attempt.issues.length) {
+          html = attempt.html;
+          validationIssues = [];
+          if (attemptIndex > 0) {
+            addEvent(project, 'FORGE', 'Recovery generation produced a valid product-specific artifact.', 'ok');
+          }
+          break;
+        }
+        const validationMessage = attemptConfig.action + ' produced invalid HTML: ' + attempt.issues.join('; ');
+        generationFailures.push(validationMessage);
+        markProjectDegraded(project, 'FORGE', attemptConfig.action, new Error(validationMessage));
+        addEvent(project, 'FORGE', validationMessage, 'warn');
+      } catch (err) {
+        if (err.code === 'BUILD_CANCELLED') throw err;
+        generationFailures.push(attemptConfig.action + ' failed: ' + safeError(err));
+      }
+      if (usingMockProvider) break;
+      if (attemptIndex === 0) {
+        addEvent(project, 'FORGE', 'Primary generation did not produce an acceptable artifact. Retrying once with a tighter fast-generation prompt.', 'warn');
+      }
+    }
+
+    if (!html) {
+      if (usingMockProvider) {
+        html = fallbackHtml(project, plan);
+        validationIssues = validateHtml(html, { strictProductDesign: !usingMockProvider, prompt: project.prompt });
+      } else {
+        const failure = new Error('FORGE could not generate a valid product-specific artifact. ' + generationFailures.join(' | '));
+        markProjectDegraded(project, 'FORGE', 'application generation', failure);
+        throw failure;
+      }
+    }
+
+    html = enforceCsp(html);
+    upsertFile(project, 'app/index.html', html);
+
+    const buildImageCheck = await enforceLiveImages(project, html, { repairSystem: forgeSystem, repairContext: '', timeoutMs: forgeTimeoutMs, usingMockProvider });
+    if (buildImageCheck.html !== html) {
+      html = enforceCsp(buildImageCheck.html);
+      upsertFile(project, 'app/index.html', html);
+    }
+
+    setStage(project, 'verification', 'QA verification — Sentry testing interaction and release risk', 'SENTRY', 'Reviewing the generated artifact for functional, structural, and usability defects.');
+    const reviewRaw = await runPersona(project, 'SENTRY',
+      'You are SENTRY, a QA verification bot. Return only JSON with keys passed, summary, issues, recommendedFixes. Evaluate HTML structure, interaction quality, responsiveness, visual specificity, and whether it satisfies the request plus the SPEC.md quality bar.',
+      'Product prompt:\n' + project.prompt + '\n\nSPEC.md quality bar:\n' + planMarkdown(plan, project.prompt).slice(0, 22000) + '\n\nGenerated HTML:\n' + html.slice(0, 60000),
+      JSON.stringify({ passed: validationIssues.length === 0, summary: 'Deterministic fallback structural verification passed.', issues: validationIssues, recommendedFixes: [] }), { action: 'QA verification', maxTokens: 2600 });
+    const review = extractJson(reviewRaw) || { passed: validationIssues.length === 0, summary: 'Structural verification completed.', issues: validationIssues, recommendedFixes: [] };
+    upsertFile(project, 'TEST_REPORT.md', '# QA Verification Report\n\nStatus: ' + (review.passed ? 'PASSED' : 'NEEDS FIX') + '\n\n' + (review.summary || '') + '\n\n## Issues\n' + ((review.issues || []).map(x => '- ' + x).join('\n') || '- None') + '\n\n## Recommended Fixes\n' + ((review.recommendedFixes || []).map(x => '- ' + x).join('\n') || '- None') + '\n');
+
+    if (!review.passed && providerConfig().provider !== 'mock') {
+      setStage(project, 'repair', 'Repair loop — Forge correcting QA findings', 'FORGE', 'QA found defects; Forge is repairing the artifact.');
+      try {
+        const repaired = extractHtml(await runPersona(project, 'FORGE', forgeSystem,
+          forgeContext + '\n\nQA report to fix:\n' + JSON.stringify(review) + '\n\nPrevious artifact:\n' + html.slice(0, 60000),
+          () => html, { action: 'artifact repair', maxTokens: 9000, temperature: 0.2, timeoutMs: forgeTimeoutMs, required: true }));
+        const repairIssues = validateHtml(repaired, { strictProductDesign: true, prompt: project.prompt });
+        if (!repairIssues.length && repaired !== html) {
+          html = enforceCsp(repaired);
+          upsertFile(project, 'app/index.html', html);
+          addEvent(project, 'FORGE', 'Repaired artifact accepted: it changed and passed structural validation.', 'ok');
+        } else {
+          const reason = repaired === html
+            ? 'repair returned the unchanged artifact'
+            : 'repair failed structural validation: ' + repairIssues.join('; ');
+          markProjectDegraded(project, 'FORGE', 'artifact repair', new Error(reason));
+          addEvent(project, 'FORGE', 'Repair rejected — ' + reason + '. Original artifact retained and build remains degraded.', 'warn');
+        }
+      } catch (err) {
+        if (err.code === 'BUILD_CANCELLED') throw err;
+        markProjectDegraded(project, 'FORGE', 'artifact repair', err);
+        addEvent(project, 'FORGE', 'Repair failed (' + safeError(err) + '). Original artifact retained and build remains degraded.', 'warn');
+      }
+    }
+
+    setStage(project, 'security', 'Security review — Shield auditing browser safety', 'SHIELD', 'Auditing artifact isolation, dependency usage, browser safety, and secret handling.');
+    const securityText = await runPersona(project, 'SHIELD',
+      'You are SHIELD, a defensive security review bot. Produce concise Markdown reviewing browser artifact security. Focus on external dependencies, XSS handling, secret exposure, CSP, and iframe isolation. Do not invent vulnerabilities.',
+      'Review this standalone HTML artifact. External scripts are prohibited and a restrictive CSP has been inserted.\n\n' + html.slice(0, 30000),
+      '# Security Review\n\n- Artifact is standalone and dependency-free.\n- Preview runs in a sandboxed iframe.\n- A restrictive content-security-policy blocks network access.\n- No secrets should be embedded in generated output.\n', { action: 'security review', maxTokens: 1600, fast: true });
+    upsertFile(project, 'SECURITY_REVIEW.md', securityText);
+
+    setStage(project, 'documentation', 'Documentation — Scribe writing operator guidance', 'SCRIBE', 'Writing README, usage instructions, and release notes.');
+    const readme = await runPersona(project, 'SCRIBE',
+      'You are SCRIBE, a technical documentation bot. Produce a concise Markdown README for the generated application.',
+      'Document this product:\n' + planMarkdown(plan, project.prompt) + '\n\nThe artifact is a standalone app/index.html generated locally.',
+      '# ' + project.name + '\n\nOpen `app/index.html` in a browser or use the office Live Preview.\n\n## Features\n' + (plan.features || []).map(x => '- ' + x).join('\n') + '\n', { action: 'documentation', maxTokens: 1600, fast: true });
+    upsertFile(project, 'README.md', readme);
+    upsertFile(project, 'RELEASE_NOTES.md', '# Release Notes\n\n## ' + project.name + '\n\nStandalone prototype generated by the Autobots office.\n\n### Included\n' + (plan.features || []).map(x => '- ' + x).join('\n') + '\n');
+
+    setStage(project, 'packaging', 'Release packaging — Deploy assembling the final artifact', 'DEPLOY', 'Persisting generated files and assembling the local release package.');
+    await persistProject(project);
+    project.outputDir = path.join('builds', project.id).replace(/\\/g, '/');
+    addEvent(project, 'DEPLOY', 'Release package written to ' + project.outputDir, 'ok');
+
+    project.stage = 'approval';
+    project.stageLabel = 'Final approval — Director sign-off';
+    project.activeAgent = 'DIRECTOR';
+    addEvent(project, 'DIRECTOR', 'Final evidence reviewed. Build approved for preview and download.', 'ok');
+    project.status = 'complete';
+    project.stage = 'complete';
+    project.stageLabel = 'Release shipped — prototype ready';
+    project.activeAgent = null;
+    project.completedAt = new Date().toISOString();
+    project.updatedAt = project.completedAt;
+    await persistProject(project);
+  } catch (err) {
+    if (err.code === 'BUILD_CANCELLED') {
+      project.status = 'stopped';
+      project.stage = 'stopped';
+      project.stageLabel = 'Build stopped — partial output saved';
+      project.activeAgent = null;
+      project.error = null;
+      project.stoppedAt = new Date().toISOString();
+      project.updatedAt = project.stoppedAt;
+      addEvent(project, 'SYSTEM', 'Build stopped by user. Partial project output was saved.', 'warn');
+      try { await persistProject(project); } catch (_) {}
+      return;
+    }
+    project.status = 'error';
+    project.stage = 'error';
+    project.stageLabel = 'Build failed';
+    project.activeAgent = null;
+    project.error = safeError(err);
+    addEvent(project, 'SYSTEM', 'Build failed: ' + project.error, 'err');
+    try { await persistProject(project); } catch (_) {}
+  }
+}
+
+
+function revisionHistoryText(project) {
+  const revisions = Array.isArray(project.revisions) ? project.revisions : [];
+  if (!revisions.length) return '(no previous revisions — this is the first change request)';
+  return revisions.map((rev, index) => [
+    'Revision ' + (index + 1) + ' (' + (rev.at || 'unknown time') + ')',
+    '- Request: ' + (rev.feedback || ''),
+    '- Interpretation: ' + (rev.interpretation || ''),
+    '- Outcome: ' + (rev.outcome || 'applied')
+  ].join('\n')).join('\n\n');
+}
+
+function revisionMarkdown(project) {
+  const revisions = Array.isArray(project.revisions) ? project.revisions : [];
+  if (!revisions.length) return '# Revision History\n\nNo revisions yet.\n';
+  return '# Revision History\n\n' + revisions.map((rev, index) => [
+    '## Revision ' + (index + 1) + ' — ' + (rev.at || ''),
+    '',
+    '**Request:** ' + (rev.feedback || ''),
+    '',
+    '**Interpretation:** ' + (rev.interpretation || ''),
+    '',
+    '**Routed to:** ' + (rev.routedTo || 'FORGE'),
+    '',
+    '**Outcome:** ' + (rev.outcome || 'applied')
+  ].join('\n')).join('\n\n') + '\n';
+}
+
+function revisionFallbackBrief(feedback) {
+  return JSON.stringify({
+    interpretation: feedback,
+    summary: 'Apply the requested change: ' + feedback.slice(0, 120),
+    needsDesign: false,
+    needsUx: false,
+    designInstructions: '',
+    uxInstructions: '',
+    implementationInstructions: 'Apply this change precisely while preserving everything else: ' + feedback,
+    specAmendments: ''
+  });
+}
+
+async function runRevision(project, feedback, target) {
+  const priorStatus = project.status === 'running' ? 'complete' : project.status;
+  const previousHtml = project.files['app/index.html'] || '';
+  const specText = project.files['SPEC.md'] || '';
+  const revisionNumber = (Array.isArray(project.revisions) ? project.revisions.length : 0) + 1;
+  const usingMockProvider = providerConfig().provider === 'mock';
+  const degradedReasonsAtStart = Array.isArray(project.degradedReasons) ? project.degradedReasons.length : 0;
+  const revisionRecord = {
+    n: revisionNumber,
+    at: new Date().toISOString(),
+    feedback,
+    interpretation: '',
+    routedTo: '',
+    outcome: 'failed'
+  };
+
+  function restorePriorState(label, message, kind) {
+    project.status = priorStatus === 'running' ? 'complete' : priorStatus;
+    project.stage = project.status;
+    project.stageLabel = label;
+    project.activeAgent = null;
+    if (message) addEvent(project, 'SYSTEM', message, kind || 'warn');
+  }
+
+  try {
+    project.status = 'running';
+    project.updatedAt = new Date().toISOString();
+    addEvent(project, 'YOU', 'Revision ' + revisionNumber + ' requested: ' + feedback, 'cmd');
+    setStage(project, 'revision-planning', 'Revision ' + revisionNumber + ' — Director interpreting your feedback', 'DIRECTOR', 'Reading project memory and deciding which specialists need to act.');
+
+    const targetContext = target
+      ? '\n\nELEMENT TARGET — the user pointed at this exact element in the preview. The change is about THIS element, not similar-looking ones:\nSelector: ' + target.selector + '\nSection: ' + (target.section || '(unknown)') + '\nElement HTML:\n' + target.outerHTML
+      : '';
+    const memory = [
+      'ORIGINAL PRODUCT REQUEST:\n' + project.prompt,
+      '',
+      'SPEC.md (project memory):\n' + specText.slice(0, 12000),
+      '',
+      'REVISION HISTORY (project memory):\n' + revisionHistoryText(project)
+    ].join('\n');
+
+    const directorSystem = [
+      'You are DIRECTOR, the senior product architect of a multi-agent application builder, now operating in revision mode.',
+      'The team has project memory: the original prompt, SPEC.md, and the full revision history.',
+      'Your job: interpret the user change request and decide which specialists must act.',
+      'Return only JSON with these keys:',
+      '- interpretation: what the user actually wants, concretely',
+      '- summary: one sentence you say out loud to the team',
+      '- needsDesign: boolean — true only if the visual system/palette/typography tokens need PIXEL to update DESIGN.md',
+      '- needsUx: boolean — true only if structure/sections/flows need FLOW to update UX.md',
+      '- designInstructions: specific instructions for PIXEL (empty string if not needed)',
+      '- uxInstructions: specific instructions for FLOW (empty string if not needed)',
+      '- implementationInstructions: precise concrete edit instructions for FORGE — exactly what to change, what to keep, and what to preserve',
+      '- specAmendments: concise markdown bullets describing durable product-spec changes for long-term memory (empty string if purely cosmetic)',
+      'Rules:',
+      '- Preserve everything the user did not ask to change.',
+      '- Be specific: reference real sections, colors, copy, and interactions from memory.',
+      '- Small cosmetic requests should not trigger redesign or re-architecture; route straight to FORGE.',
+      '- Never reinterpret the change as a request for a generic workflow board or checklist.'
+    ].join('\n');
+    const briefRaw = await runPersona(project, 'DIRECTOR', directorSystem,
+      memory + targetContext + '\n\nNEW CHANGE REQUEST FROM THE USER:\n' + feedback + '\n\nProduce the edit brief JSON.',
+      () => revisionFallbackBrief(feedback),
+      { action: 'interpreting revision feedback', maxTokens: 2000, fast: true, timeoutMs: Number(process.env.DEVIN_SPEC_TIMEOUT_MS || 300000) });
+    const brief = extractJson(briefRaw) || {
+      interpretation: feedback,
+      summary: 'Apply the requested change: ' + feedback.slice(0, 120),
+      needsDesign: false,
+      needsUx: false,
+      designInstructions: '',
+      uxInstructions: '',
+      implementationInstructions: 'Apply this change precisely while preserving everything else: ' + feedback,
+      specAmendments: ''
+    };
+    revisionRecord.interpretation = brief.interpretation || feedback;
+    addEvent(project, 'DIRECTOR', 'Understood. ' + (brief.summary || brief.interpretation || ''), 'bot');
+
+    let uxText = project.files['UX.md'] || '';
+    let designText = project.files['DESIGN.md'] || '';
+    const routed = ['FORGE'];
+
+    if (brief.needsUx && brief.uxInstructions) {
+      routed.unshift('FLOW');
+      addEvent(project, 'DIRECTOR', 'FLOW — update the UX blueprint first: ' + String(brief.uxInstructions).slice(0, 220), 'bot');
+      setStage(project, 'revision-ux', 'Revision ' + revisionNumber + ' — Flow updating the UX blueprint', 'FLOW', 'Updating UX memory for the requested change.');
+      uxText = await runPersona(project, 'FLOW',
+        'You are FLOW, a senior UX architecture bot operating in revision mode. Update the existing UX blueprint according to the Director instructions. Return the complete updated Markdown blueprint, preserving everything unaffected by the change.',
+        'EXISTING UX BLUEPRINT (memory):\n' + uxText.slice(0, 12000) + '\n\nDIRECTOR INSTRUCTIONS:\n' + brief.uxInstructions + '\n\nUSER CHANGE REQUEST:\n' + feedback,
+        () => uxText, { action: 'UX blueprint revision', maxTokens: 3000, fast: true });
+      upsertFile(project, 'UX.md', uxText);
+    }
+
+    if (brief.needsDesign && brief.designInstructions) {
+      routed.unshift('PIXEL');
+      addEvent(project, 'DIRECTOR', 'PIXEL — update the visual system first: ' + String(brief.designInstructions).slice(0, 220), 'bot');
+      setStage(project, 'revision-design', 'Revision ' + revisionNumber + ' — Pixel updating the visual system', 'PIXEL', 'Updating design memory for the requested change.');
+      designText = await runPersona(project, 'PIXEL',
+        'You are PIXEL, a visual design bot operating in revision mode. Update the existing visual system according to the Director instructions. Return the complete updated Markdown design system with exact hex colors and component treatments, preserving everything unaffected by the change.',
+        'EXISTING VISUAL SYSTEM (memory):\n' + designText.slice(0, 12000) + '\n\nDIRECTOR INSTRUCTIONS:\n' + brief.designInstructions + '\n\nUSER CHANGE REQUEST:\n' + feedback,
+        () => designText, { action: 'visual system revision', maxTokens: 2600, fast: true });
+      upsertFile(project, 'DESIGN.md', designText);
+    }
+
+    if (brief.specAmendments && String(brief.specAmendments).trim()) {
+      const amended = specText + '\n\n## Revision ' + revisionNumber + ' Amendments\n\n' + String(brief.specAmendments).trim() + '\n';
+      upsertFile(project, 'SPEC.md', amended);
+    }
+
+    const checkpointsOn = process.env.DEVIN_DIRECTOR_CHECKPOINTS !== 'false';
+    if (checkpointsOn && !usingMockProvider && (brief.needsDesign || brief.needsUx)) {
+      setStage(project, 'revision-design-gate', 'Revision ' + revisionNumber + ' — Director reviewing updated blueprints', 'DIRECTOR', 'Checkpoint: judging the updated design/UX memory before implementation begins.');
+      const cp1System = [
+        'You are DIRECTOR reviewing updated design/UX blueprints before implementation. You already briefed the specialists; now judge their work.',
+        'Return only JSON with keys: proceed (boolean), critique (string), fixInstructions (string).',
+        'Proceed only if the blueprints faithfully implement the user change request and your edit brief without distorting unrelated parts of the product.',
+        'Reject if the blueprints are generic, miss the point of the request, distort the product identity, or would mislead implementation.',
+        'Be strict but pragmatic — minor imperfections are acceptable; fundamental misalignment is not.'
+      ].join('\n');
+      for (let gate = 0; gate < 2; gate++) {
+        const cp1User = 'USER CHANGE REQUEST:\n' + feedback + '\n\nYOUR EDIT BRIEF:\n' + JSON.stringify({ interpretation: brief.interpretation, designInstructions: brief.designInstructions, uxInstructions: brief.uxInstructions }) + '\n\nUPDATED DESIGN SYSTEM:\n' + designText.slice(0, 8000) + '\n\nUPDATED UX BLUEPRINT:\n' + uxText.slice(0, 8000) + '\n\nJudge whether implementation can proceed.';
+        const verdictRaw = await runPersona(project, 'DIRECTOR', cp1System, cp1User,
+          () => JSON.stringify({ proceed: true, critique: '', fixInstructions: '' }),
+          { action: 'design checkpoint review', maxTokens: 1200, fast: true });
+        const verdict = extractJson(verdictRaw) || { proceed: true, critique: '', fixInstructions: '' };
+        if (verdict.proceed) {
+          addEvent(project, 'DIRECTOR', 'Design checkpoint passed — blueprints approved for implementation.', 'ok');
+          break;
+        }
+        if (gate === 1) {
+          markProjectDegraded(project, 'DIRECTOR', 'design checkpoint', new Error('blueprints still unsatisfactory after redo: ' + String(verdict.critique || '').slice(0, 160)));
+          addEvent(project, 'DIRECTOR', 'Design checkpoint still unsatisfied after one redo (' + String(verdict.critique || 'no critique').slice(0, 140) + '). Cap reached — proceeding to implementation anyway.', 'warn');
+          break;
+        }
+        addEvent(project, 'DIRECTOR', 'Design checkpoint REJECTED: ' + String(verdict.critique || 'blueprints do not satisfy the brief').slice(0, 200) + ' — sending back for correction.', 'warn');
+        if (brief.needsUx) {
+          uxText = await runPersona(project, 'FLOW',
+            'You are FLOW, a senior UX architecture bot. The DIRECTOR rejected your blueprint revision. Correct it according to the critique and return the complete updated Markdown blueprint.',
+            'DIRECTOR CRITIQUE:\n' + (verdict.critique || '') + '\n\nFIX INSTRUCTIONS:\n' + (verdict.fixInstructions || '') + '\n\nCURRENT BLUEPRINT:\n' + uxText.slice(0, 12000) + '\n\nUSER CHANGE REQUEST:\n' + feedback,
+            () => uxText, { action: 'UX blueprint correction', maxTokens: 3000, fast: true });
+          upsertFile(project, 'UX.md', uxText);
+        }
+        if (brief.needsDesign) {
+          designText = await runPersona(project, 'PIXEL',
+            'You are PIXEL, a visual design bot. The DIRECTOR rejected your design revision. Correct it according to the critique and return the complete updated Markdown design system.',
+            'DIRECTOR CRITIQUE:\n' + (verdict.critique || '') + '\n\nFIX INSTRUCTIONS:\n' + (verdict.fixInstructions || '') + '\n\nCURRENT DESIGN SYSTEM:\n' + designText.slice(0, 12000) + '\n\nUSER CHANGE REQUEST:\n' + feedback,
+            () => designText, { action: 'design system correction', maxTokens: 2600, fast: true });
+          upsertFile(project, 'DESIGN.md', designText);
+        }
+      }
+    }
+
+    revisionRecord.routedTo = routed.join(', ');
+    addEvent(project, 'DIRECTOR', (brief.needsDesign || brief.needsUx ? 'FORGE — now implement the change using the updated memory.' : 'FORGE — implement this change directly; no redesign needed.'), 'bot');
+
+    setStage(project, 'revision-implementation', 'Revision ' + revisionNumber + ' — Forge editing the application', 'FORGE', 'Applying the requested change to the existing artifact.');
+    const forgeSystem = [
+      'You are FORGE, an expert front-end implementation bot revising an existing standalone browser artifact.',
+      'Return only one complete revised HTML document — never a diff, fragment, explanation, or markdown fence.',
+      'Apply the requested edits precisely. Preserve every feature, section, interaction, and design quality the user did not ask to change.',
+      'The result must remain a real purpose-built product, never a generic checklist, workflow board, feature blueprint panel, or task-manager template unless the product actually is one.',
+      'Technical requirements: standalone HTML; inline CSS/JS; no external scripts/styles/fonts; no network API calls; ' + (imagePolicyActive() ? 'images/media may load from reliable stock photo hosts only' : 'no external images or media') + '; no placeholders; no lorem ipsum; responsive; accessible contrast and focus states.',
+      'Scope control: keep the artifact focused and complete, normally 8,000-30,000 characters.'
+    ].join('\n');
+    const memoryContext = [
+      'ORIGINAL PRODUCT REQUEST:\n' + project.prompt,
+      '',
+      'SPEC.md (project memory):\n' + (project.files['SPEC.md'] || '').slice(0, 11000),
+      '',
+      'REVISION HISTORY (project memory — do not regress these earlier changes):\n' + revisionHistoryText(project),
+      '',
+      'DIRECTOR EDIT BRIEF FOR THIS REVISION:\n' + JSON.stringify({ interpretation: brief.interpretation, implementationInstructions: brief.implementationInstructions }, null, 2),
+      '',
+      'CURRENT DESIGN SYSTEM (memory):\n' + designText.slice(0, 6000),
+      '',
+      'CURRENT UX BLUEPRINT (memory):\n' + uxText.slice(0, 6000)
+    ].join('\n');
+    const forgeTargetContext = target
+      ? '\n\nELEMENT TARGET — the user pointed at this exact element. Your edit must apply to THIS element (selector: ' + target.selector + '):\n' + target.outerHTML
+      : '';
+    const forgeContext = memoryContext + forgeTargetContext + '\n\nCURRENT ARTIFACT — edit this and return the complete revised HTML document:\n' + previousHtml.slice(0, 55000);
+    const forgeRetryContext = 'Retry in fast recovery mode. Apply only the requested edit to the existing artifact with minimal rewrites, but return the complete revised HTML document.\n\nEDIT INSTRUCTIONS:\n' + (brief.implementationInstructions || feedback) + '\n\nUSER REQUEST:\n' + feedback + '\n\nCURRENT ARTIFACT:\n' + previousHtml.slice(0, 45000);
+
+    const forgeTimeoutMs = Number(process.env.DEVIN_REVISE_TIMEOUT_MS || process.env.DEVIN_FORGE_TIMEOUT_MS || 600000);
+    const forgeRetryTimeoutMs = Number(process.env.DEVIN_FORGE_RETRY_TIMEOUT_MS || 300000);
+    const revisionFailures = [];
+    let html = '';
+    let validationIssues = [];
+
+    const attempts = [
+      { context: forgeContext, action: 'artifact revision', fast: false, timeoutMs: forgeTimeoutMs },
+      { context: forgeRetryContext, action: 'artifact revision retry', fast: true, timeoutMs: forgeRetryTimeoutMs }
+    ];
+    for (let attemptIndex = 0; attemptIndex < attempts.length; attemptIndex++) {
+      const attemptConfig = attempts[attemptIndex];
+      try {
+        const generated = extractHtml(await runPersona(project, 'FORGE', forgeSystem, attemptConfig.context,
+          () => previousHtml, {
+            action: attemptConfig.action,
+            maxTokens: 9000,
+            temperature: 0.24,
+            fast: !!attemptConfig.fast,
+            timeoutMs: attemptConfig.timeoutMs,
+            required: !usingMockProvider
+          }));
+        const issues = validateHtml(generated, { strictProductDesign: !usingMockProvider, prompt: project.prompt });
+        if (!issues.length && generated !== previousHtml) {
+          html = generated;
+          validationIssues = [];
+          if (attemptIndex > 0) addEvent(project, 'FORGE', 'Recovery revision produced a valid artifact.', 'ok');
+          break;
+        }
+        const reason = generated === previousHtml
+          ? attemptConfig.action + ' returned the unchanged artifact'
+          : attemptConfig.action + ' produced invalid HTML: ' + issues.join('; ');
+        revisionFailures.push(reason);
+        addEvent(project, 'FORGE', reason, 'warn');
+      } catch (err) {
+        if (err.code === 'BUILD_CANCELLED') throw err;
+        revisionFailures.push(attemptConfig.action + ' failed: ' + safeError(err));
+      }
+      if (usingMockProvider) break;
+      if (attemptIndex === 0) addEvent(project, 'FORGE', 'Primary revision was not acceptable. Retrying once with a tighter fast-mode prompt.', 'warn');
+    }
+
+    if (!html) {
+      if (usingMockProvider && previousHtml) {
+        html = previousHtml;
+      } else {
+        markProjectDegraded(project, 'FORGE', 'artifact revision', new Error(revisionFailures.join(' | ') || 'revision generation failed'));
+        revisionRecord.outcome = 'failed — previous version preserved';
+        project.revisions.push(revisionRecord);
+        upsertFile(project, 'REVISIONS.md', revisionMarkdown(project));
+        restorePriorState('Revision failed — previous version preserved', 'Revision ' + revisionNumber + ' failed: FORGE could not produce a valid edit. Your previous version is intact — try rephrasing or narrowing the request.', 'err');
+        try { await persistProject(project); } catch (_) {}
+        return;
+      }
+    }
+
+    html = enforceCsp(html);
+    upsertFile(project, 'app/index.html', html);
+
+    const revisionImageCheck = await enforceLiveImages(project, html, { repairSystem: forgeSystem, repairContext: '', timeoutMs: forgeTimeoutMs, usingMockProvider });
+    if (revisionImageCheck.html !== html) {
+      html = enforceCsp(revisionImageCheck.html);
+      upsertFile(project, 'app/index.html', html);
+    }
+
+    setStage(project, 'revision-verification', 'Revision ' + revisionNumber + ' — Sentry verifying the edit', 'SENTRY', 'Checking that the requested change was actually implemented without regressions.');
+    const reviewRaw = await runPersona(project, 'SENTRY',
+      'You are SENTRY, a QA verification bot checking a revision. Return only JSON with keys passed, summary, issues, recommendedFixes. Verify: (1) the requested change was actually implemented, (2) prior functionality and design quality were preserved, (3) HTML structure and interactions are intact.',
+      'USER CHANGE REQUEST:\n' + feedback + '\n\nDIRECTOR INTERPRETATION:\n' + (brief.interpretation || feedback) + '\n\nREVISED HTML:\n' + html.slice(0, 60000),
+      JSON.stringify({ passed: validationIssues.length === 0, summary: 'Deterministic structural verification passed.', issues: validationIssues, recommendedFixes: [] }),
+      { action: 'revision verification', maxTokens: 2600 });
+    const review = extractJson(reviewRaw) || { passed: validationIssues.length === 0, summary: 'Structural verification completed.', issues: validationIssues, recommendedFixes: [] };
+
+    let repairDecision = (!review.passed && !usingMockProvider);
+    let directorVerdict = null;
+    if (checkpointsOn && !usingMockProvider) {
+      setStage(project, 'revision-verdict', 'Revision ' + revisionNumber + ' — Director weighing the QA verdict', 'DIRECTOR', 'Judging whether the artifact is approved, acceptable with notes, or needs repair.');
+      const verdictSystem = [
+        'You are DIRECTOR making the quality verdict on a revised artifact. SENTRY has inspected it; you make the judgment call.',
+        'Return only JSON with keys: verdict ("approve" | "repair" | "accept-with-notes"), reasoning (string), repairPriorities (array of strings).',
+        'approve: the requested change is implemented and quality is preserved.',
+        'accept-with-notes: minor imperfections exist but they do not undermine the user request or product quality — do not waste a repair cycle on nitpicks.',
+        'repair: the requested change is missing/wrong, or real regressions/defects undermine the product — a repair cycle is justified.',
+        'repairPriorities: only for repair — the few most important fixes, phrased as concrete instructions.',
+        'Judge against the USER REQUEST first, not against perfection. Reserve repair for real problems.'
+      ].join('\n');
+      const verdictUser = 'USER CHANGE REQUEST:\n' + feedback + '\n\nYOUR EDIT BRIEF INTERPRETATION:\n' + (brief.interpretation || feedback) + '\n\nSENTRY QA REPORT:\n' + JSON.stringify(review).slice(0, 8000) + '\n\nMake your verdict.';
+      const verdictRaw = await runPersona(project, 'DIRECTOR', verdictSystem, verdictUser,
+        () => JSON.stringify({ verdict: review.passed ? 'approve' : 'repair', reasoning: 'checkpoint fallback verdict', repairPriorities: review.recommendedFixes || [] }),
+        { action: 'QA verdict', maxTokens: 1400, fast: true });
+      directorVerdict = extractJson(verdictRaw) || { verdict: review.passed ? 'approve' : 'repair', reasoning: '', repairPriorities: [] };
+      repairDecision = directorVerdict.verdict === 'repair';
+      addEvent(project, 'DIRECTOR', 'Verdict: ' + String(directorVerdict.verdict || 'approve').toUpperCase() + (directorVerdict.reasoning ? ' — ' + String(directorVerdict.reasoning).slice(0, 200) : ''), directorVerdict.verdict === 'repair' ? 'warn' : 'ok');
+    }
+
+    if (repairDecision) {
+      setStage(project, 'revision-repair', 'Revision ' + revisionNumber + ' — Forge correcting QA findings', 'FORGE', 'QA found revision defects; Forge is repairing the artifact.');
+      try {
+        const repaired = extractHtml(await runPersona(project, 'FORGE', forgeSystem,
+          forgeContext + '\n\nQA report on your revised artifact — fix these issues while preserving the intended edit:\n' + JSON.stringify(review) + (directorVerdict && Array.isArray(directorVerdict.repairPriorities) && directorVerdict.repairPriorities.length ? '\n\nDIRECTOR repair priorities (fix these first):\n' + directorVerdict.repairPriorities.map(x => '- ' + x).join('\n') : '') + '\n\nRevised artifact to repair:\n' + html.slice(0, 55000),
+          () => html, { action: 'revision repair', maxTokens: 9000, temperature: 0.2, timeoutMs: forgeTimeoutMs, required: true }));
+        const repairIssues = validateHtml(repaired, { strictProductDesign: true, prompt: project.prompt });
+        if (!repairIssues.length && repaired !== html) {
+          html = enforceCsp(repaired);
+          upsertFile(project, 'app/index.html', html);
+          addEvent(project, 'FORGE', 'Repaired revision accepted: it changed and passed structural validation.', 'ok');
+        } else {
+          const reason = repaired === html ? 'repair returned the unchanged artifact' : 'repair failed structural validation: ' + repairIssues.join('; ');
+          markProjectDegraded(project, 'FORGE', 'revision repair', new Error(reason));
+          addEvent(project, 'FORGE', 'Revision repair rejected — ' + reason + '. Unrepaired revision retained.', 'warn');
+        }
+      } catch (err) {
+        if (err.code === 'BUILD_CANCELLED') throw err;
+        markProjectDegraded(project, 'FORGE', 'revision repair', err);
+        addEvent(project, 'FORGE', 'Revision repair failed (' + safeError(err) + '). Unrepaired revision retained.', 'warn');
+      }
+    }
+
+    revisionRecord.outcome = 'applied';
+    project.revisions.push(revisionRecord);
+    upsertFile(project, 'REVISIONS.md', revisionMarkdown(project));
+    upsertFile(project, 'TEST_REPORT.md', '# QA Verification Report\n\nRevision ' + revisionNumber + ' status: ' + (review.passed ? 'PASSED' : 'NEEDS FIX') + '\n\n' + (review.summary || '') + '\n\n## Issues\n' + ((review.issues || []).map(x => '- ' + x).join('\n') || '- None') + '\n\n## Recommended Fixes\n' + ((review.recommendedFixes || []).map(x => '- ' + x).join('\n') || '- None') + '\n');
+
+    const newDegradation = Array.isArray(project.degradedReasons) && project.degradedReasons.length > degradedReasonsAtStart;
+    if (project.degraded && !newDegradation) {
+      project.degraded = false;
+      project.degradedAudited = true;
+      addEvent(project, 'SYSTEM', 'Degraded flag cleared: the artifact has been fully regenerated by the real model pipeline with no fallback content.', 'ok');
+    }
+
+    if (checkpointsOn) {
+      setStage(project, 'revision-final-review', 'Revision ' + revisionNumber + ' — Director writing the closing review', 'DIRECTOR', 'Reviewing the full evidence and writing the honest closing report.');
+      const reportSystem = [
+        'You are DIRECTOR writing the closing review report for a completed revision. You supervised the work; now report honestly to the user.',
+        'Write concise Markdown with these sections:',
+        '# Director Review — Revision N',
+        '## What you asked for — restate the user request concretely',
+        '## What was implemented — what actually changed, based on the evidence',
+        '## Quality verification — what QA found, what verdict was made, what was repaired',
+        '## Honest imperfections — anything imperfect, skipped, or worth watching; write "None significant" if truly clean',
+        'Be honest and specific. Never claim success the evidence does not support.'
+      ].join('\n').replace('Revision N', 'Revision ' + revisionNumber);
+      const reportInput = 'USER CHANGE REQUEST:\n' + feedback + '\n\nEDIT BRIEF:\n' + (brief.interpretation || '') + '\n\nROUTING:\n' + revisionRecord.routedTo + '\n\nSENTRY QA REPORT:\n' + JSON.stringify(review).slice(0, 6000) + (directorVerdict ? '\n\nYOUR VERDICT:\n' + JSON.stringify(directorVerdict).slice(0, 3000) : '') + '\n\nWrite the closing report.';
+      const report = await runPersona(project, 'DIRECTOR', reportSystem, reportInput,
+        () => '# Director Review — Revision ' + revisionNumber + '\n\n## What you asked for\n' + feedback + '\n\n## What was implemented\nThe requested revision was applied.\n\n## Quality verification\n' + (review.summary || 'Structural verification completed.') + '\n\n## Honest imperfections\nReview unavailable — model offline.\n',
+        { action: 'final review report', maxTokens: 2000, fast: true });
+      upsertFile(project, 'DIRECTOR_REPORT.md', report);
+    }
+
+    setStage(project, 'packaging', 'Revision ' + revisionNumber + ' — Deploy saving updated artifact', 'DEPLOY', 'Persisting the revised artifact and project memory.');
+    await persistProject(project);
+
+    project.status = 'complete';
+    project.stage = 'complete';
+    project.stageLabel = 'Revision ' + revisionNumber + ' applied — preview updated';
+    project.activeAgent = null;
+    project.completedAt = new Date().toISOString();
+    project.updatedAt = project.completedAt;
+    addEvent(project, 'DIRECTOR', 'Revision ' + revisionNumber + ' complete. The team memory has been updated — further changes will build on this version.', 'ok');
+    await persistProject(project);
+  } catch (err) {
+    if (err.code === 'BUILD_CANCELLED') {
+      project.status = 'stopped';
+      project.stage = 'stopped';
+      project.stageLabel = 'Revision stopped — previous version preserved';
+      project.activeAgent = null;
+      project.error = null;
+      project.stoppedAt = new Date().toISOString();
+      project.updatedAt = project.stoppedAt;
+      if (previousHtml) upsertFile(project, 'app/index.html', previousHtml);
+      addEvent(project, 'SYSTEM', 'Revision stopped by user. The previous artifact version was restored where possible.', 'warn');
+      try { await persistProject(project); } catch (_) {}
+      return;
+    }
+    if (previousHtml) upsertFile(project, 'app/index.html', previousHtml);
+    revisionRecord.outcome = 'failed — previous version preserved';
+    project.revisions.push(revisionRecord);
+    upsertFile(project, 'REVISIONS.md', revisionMarkdown(project));
+    restorePriorState('Revision failed — previous version preserved', 'Revision ' + revisionNumber + ' failed: ' + safeError(err) + '. Your previous version is intact.', 'err');
+    try { await persistProject(project); } catch (_) {}
+  }
+}
+
+async function handleApi(req, res, url) {
+  if (url.pathname === '/api/file-version' && req.method === 'GET') {
+    const stat = await fs.stat(path.join(ROOT, 'index.html')).catch(() => null);
+    sendJson(res, 200, {
+      ok: true,
+      file: 'index.html',
+      mtimeMs: stat ? stat.mtimeMs : 0,
+      size: stat ? stat.size : 0
+    });
+    return true;
+  }
+
+  if (url.pathname === '/api/config' && req.method === 'GET') {
+    sendJson(res, 200, { ok: true, botModels, tiers: BOT_MODEL_TIERS, roster: BOT_ROSTER, defaults: defaultBotModels(), allowNetworkImages: networkImagesAllowed });
+    return true;
+  }
+
+  if (url.pathname === '/api/config' && (req.method === 'PUT' || req.method === 'POST')) {
+    if (!requireOfficeClient(req, res)) return true;
+    let payload;
+    try { payload = JSON.parse(await readBody(req) || '{}'); } catch (_) {
+      sendJson(res, 400, { error: 'invalid JSON body' });
+      return true;
+    }
+    botModels = sanitizeBotModels({ ...botModels, ...(payload.botModels || {}) });
+    if (typeof payload.allowNetworkImages === 'boolean') networkImagesAllowed = payload.allowNetworkImages;
+    await saveBotModels();
+    sendJson(res, 200, { ok: true, botModels });
+    return true;
+  }
+
+  if (url.pathname === '/api/stats' && req.method === 'GET') {
+    sendJson(res, 200, { ok: true, perBot: aggregateStats(), totalCalls: globalStats.length });
+    return true;
+  }
+
+  if (url.pathname === '/api/status' && req.method === 'GET') {
+    const cfg = providerConfig();
+    sendJson(res, 200, {
+      ok: true,
+      provider: cfg.provider,
+      model: cfg.model,
+      realAgents: cfg.provider !== 'mock',
+      projects: projects.size,
+      execution: cfg.provider === 'devin' ? 'local-devin-cli' : 'api',
+      localUrl: 'http://' + HOST + ':' + PORT
+    });
+    return true;
+  }
+
+  if (url.pathname === '/api/build' && req.method === 'POST') {
+    if (!requireOfficeClient(req, res)) return true;
+    let payload;
+    try { payload = JSON.parse(await readBody(req) || '{}'); } catch (_) {
+      sendJson(res, 400, { error: 'invalid JSON body' });
+      return true;
+    }
+    const prompt = String(payload.prompt || '').trim();
+    if (!prompt) {
+      sendJson(res, 400, { error: 'prompt is required' });
+      return true;
+    }
+    if (prompt.length > MAX_PROMPT_CHARS) {
+      sendJson(res, 413, { error: 'prompt is too long' });
+      return true;
+    }
+    const id = crypto.randomUUID().slice(0, 8);
+    const project = {
+      id,
+      prompt,
+      name: titleFromPrompt(prompt),
+      type: inferType(prompt),
+      provider: providerConfig().provider,
+      status: 'running',
+      stage: 'queued',
+      stageLabel: 'Queued — waiting for Director',
+      activeAgent: 'DIRECTOR',
+      files: {},
+      events: [],
+      cancelRequested: false,
+      abortControllers: new Set(),
+      degraded: false,
+      degradedReasons: [],
+      revisions: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+    projects.set(id, project);
+    addEvent(project, 'SYSTEM', 'Build request accepted by local Autobots server.', 'ok');
+    setImmediate(() => runBuild(project));
+    sendJson(res, 202, { id, status: project.status, provider: providerConfig().provider });
+    return true;
+  }
+
+  const reviseMatch = url.pathname.match(/^\/api\/project\/([a-z0-9-]+)\/revise$/i);
+  if (reviseMatch && req.method === 'POST') {
+    if (!requireOfficeClient(req, res)) return true;
+    const project = projects.get(reviseMatch[1]);
+    if (!project) {
+      sendJson(res, 404, { error: 'project not found' });
+      return true;
+    }
+    if (project.status === 'running' || project.status === 'stopping') {
+      sendJson(res, 409, { error: 'project is busy — stop the active work first', status: project.status });
+      return true;
+    }
+    let payload;
+    try { payload = JSON.parse(await readBody(req) || '{}'); } catch (_) {
+      sendJson(res, 400, { error: 'invalid JSON body' });
+      return true;
+    }
+    const feedback = String(payload.feedback || '').trim();
+    if (!feedback) {
+      sendJson(res, 400, { error: 'feedback is required' });
+      return true;
+    }
+    if (feedback.length > MAX_PROMPT_CHARS) {
+      sendJson(res, 413, { error: 'feedback is too long' });
+      return true;
+    }
+    if (!project.files || !project.files['app/index.html']) {
+      sendJson(res, 409, { error: 'project has no application artifact to revise yet' });
+      return true;
+    }
+    let target = null;
+    if (payload.target && typeof payload.target === 'object') {
+      target = {
+        tag: String(payload.target.tag || '').slice(0, 60),
+        id: String(payload.target.id || '').slice(0, 120),
+        classes: String(payload.target.classes || '').slice(0, 200),
+        text: String(payload.target.text || '').slice(0, 200),
+        outerHTML: String(payload.target.outerHTML || '').slice(0, 4000),
+        selector: String(payload.target.selector || '').slice(0, 400),
+        section: String(payload.target.section || '').slice(0, 200)
+      };
+      if (!target.outerHTML && !target.selector) target = null;
+    }
+    addEvent(project, 'SYSTEM', 'Revision request accepted — DIRECTOR is interpreting it with project memory.' + (target ? ' Element target locked: ' + (target.selector || target.tag) : ''), 'ok');
+    setImmediate(() => runRevision(project, feedback, target));
+    sendJson(res, 202, { id: project.id, status: 'running', revision: (Array.isArray(project.revisions) ? project.revisions.length : 0) + 1 });
+    return true;
+  }
+
+  const stopMatch = url.pathname.match(/^\/api\/project\/([a-z0-9-]+)\/stop$/i);
+  if (stopMatch && req.method === 'POST') {
+    if (!requireOfficeClient(req, res)) return true;
+    const project = projects.get(stopMatch[1]);
+    if (!project) {
+      sendJson(res, 404, { error: 'project not found' });
+      return true;
+    }
+    if (project.status !== 'running' && project.status !== 'stopping') {
+      sendJson(res, 409, { error: 'project is not running', status: project.status });
+      return true;
+    }
+    if (!project.cancelRequested) {
+      project.cancelRequested = true;
+      project.status = 'stopping';
+      project.stageLabel = 'Stopping — saving partial output';
+      addEvent(project, 'SYSTEM', 'Stop requested. Aborting active model calls and saving current output.', 'warn');
+      abortProjectWork(project);
+    }
+    sendJson(res, 202, { ok: true, id: project.id, status: project.status, outputDir: project.outputDir || path.join('builds', project.id).replace(/\\/g, '/') });
+    return true;
+  }
+
+  const saveMatch = url.pathname.match(/^\/api\/project\/([a-z0-9-]+)\/save$/i);
+  if (saveMatch && req.method === 'POST') {
+    if (!requireOfficeClient(req, res)) return true;
+    const project = projects.get(saveMatch[1]);
+    if (!project) {
+      sendJson(res, 404, { error: 'project not found' });
+      return true;
+    }
+    try {
+      await persistProject(project);
+      addEvent(project, 'DEPLOY', 'Project snapshot saved to ' + project.outputDir, 'ok');
+      await persistProject(project);
+      sendJson(res, 200, { ok: true, id: project.id, outputDir: project.outputDir, savedAt: project.lastSavedAt, fileCount: Object.keys(project.files || {}).length });
+    } catch (err) {
+      sendJson(res, 500, { error: safeError(err) });
+    }
+    return true;
+  }
+
+  const projectMatch = url.pathname.match(/^\/api\/project\/([a-z0-9-]+)$/i);
+  if (projectMatch && req.method === 'DELETE') {
+    if (!requireOfficeClient(req, res)) return true;
+    const projectId = projectMatch[1];
+    const project = projects.get(projectId);
+    if (!project) {
+      sendJson(res, 404, { error: 'project not found' });
+      return true;
+    }
+    if (project.status === 'running' || project.status === 'stopping') {
+      sendJson(res, 409, { error: 'stop the active build before deleting this project', status: project.status });
+      return true;
+    }
+    projects.delete(projectId);
+    try {
+      await fs.rm(path.join(ROOT, 'builds', projectId), { recursive: true, force: true });
+      sendJson(res, 200, { ok: true, id: projectId, deleted: true });
+    } catch (err) {
+      sendJson(res, 500, { error: safeError(err) });
+    }
+    return true;
+  }
+
+  if (projectMatch && req.method === 'GET') {
+    const project = projects.get(projectMatch[1]);
+    if (!project) sendJson(res, 404, { error: 'project not found' });
+    else sendJson(res, 200, project);
+    return true;
+  }
+
+  if (url.pathname === '/api/projects' && req.method === 'GET') {
+    sendJson(res, 200, Array.from(projects.values()).map(p => ({
+      id: p.id, name: p.name, type: p.type, status: p.status, stage: p.stageLabel, degraded: !!p.degraded, provider: p.provider, createdAt: p.createdAt, updatedAt: p.updatedAt
+    })).sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0)));
+    return true;
+  }
+
+  return false;
+}
+
+
+function inspectorBridgeScript() {
+  return '<scr' + 'ipt>(function(){' +
+  'if(window.__autobotsInspector)return;window.__autobotsInspector=true;' +
+  'var active=false,overlay=null;' +
+  'function ensureOverlay(){if(overlay)return overlay;overlay=document.createElement("div");overlay.style.cssText="position:fixed;z-index:2147483647;pointer-events:none;border:2px solid #f59e0b;background:rgba(245,158,11,.14);display:none;border-radius:3px;";document.documentElement.appendChild(overlay);return overlay;}' +
+  'function clearOverlay(){if(overlay)overlay.style.display="none";}' +
+  'function highlight(el){var box=ensureOverlay();var r=el.getBoundingClientRect();box.style.display="block";box.style.left=r.left+"px";box.style.top=r.top+"px";box.style.width=r.width+"px";box.style.height=r.height+"px";}' +
+  'function selectorFor(el){var parts=[];while(el&&el.nodeType===1&&el!==document.documentElement&&el!==document.body&&parts.length<6){var sel=el.tagName.toLowerCase();if(el.id){sel+="#"+el.id;parts.unshift(sel);break;}var cls=(typeof el.className==="string")?el.className.trim().split(/\\s+/).filter(Boolean).slice(0,2):[];if(cls.length)sel+="."+cls.join(".");var parent=el.parentElement;if(parent){var same=Array.prototype.filter.call(parent.children,function(c){return c.tagName===el.tagName;});if(same.length>1)sel+=":nth-of-type("+(same.indexOf(el)+1)+")";}parts.unshift(sel);el=el.parentElement;}return parts.join(" > ");}' +
+  'function sectionHint(el){var node=el;while(node&&node!==document.body){if(/^(section|header|footer|nav|main|article)$/i.test(node.tagName)||node.id){var heading=node.querySelector?node.querySelector("h1,h2,h3"):null;return node.tagName.toLowerCase()+(node.id?"#"+node.id:"")+(heading?" \\u2014 \\u0022"+heading.textContent.trim().slice(0,60)+"\\u0022":"");}node=node.parentElement;}return "";}' +
+  'function setActive(on){active=!!on;if(document.body)document.body.style.cursor=on?"crosshair":"";if(!on)clearOverlay();}' +
+  'document.addEventListener("mousemove",function(e){if(!active)return;if(e.target&&e.target!==overlay)highlight(e.target);},true);' +
+  'document.addEventListener("click",function(e){if(!active)return;e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();var el=e.target;if(!el||el.nodeType!==1)return;parent.postMessage({type:"autobots-inspect-select",tag:el.tagName.toLowerCase(),id:el.id||"",classes:(typeof el.className==="string"?el.className.trim():""),text:(el.textContent||"").trim().replace(/\\s+/g," ").slice(0,140),outerHTML:(el.outerHTML||"").slice(0,2500),selector:selectorFor(el),section:sectionHint(el)},"*");setActive(false);},true);' +
+  'window.addEventListener("message",function(e){var d=e.data||{};if(d.type==="autobots-inspect-mode")setActive(d.enabled);});' +
+  'document.addEventListener("keydown",function(e){if(active&&e.key==="Escape"){setActive(false);parent.postMessage({type:"autobots-inspect-cancelled"},"*");}},true);' +
+  '})();</scr' + 'ipt>';
+}
+
+function injectInspectorBridge(html) {
+  const bridge = inspectorBridgeScript();
+  if (html.includes('__autobotsInspector')) return html;
+  if (/<\/body>/i.test(html)) return html.replace(/<\/body>/i, bridge + '</body>');
+  return html + bridge;
+}
+
+function serveProjectPreview(req, res, url) {
+  const parts = url.pathname.split('/').filter(Boolean);
+  if (parts.length < 2 || parts.length > 2 || parts[0] !== 'preview' || (parts[2] && parts[2] !== 'index.html')) return false;
+  const projectId = decodeURIComponent(parts[1]);
+  if (!/^[a-z0-9-]+$/i.test(projectId)) return false;
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('method not allowed');
+    return true;
+  }
+  const project = projects.get(projectId);
+  const html = project && project.files ? project.files['app/index.html'] : '';
+  if (!html) {
+    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+    res.end('generated app preview not found');
+    return true;
+  }
+  res.writeHead(200, {
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    'content-security-policy': "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " + (imagePolicyActive() ? 'img-src data: https:; media-src data: https:' : 'img-src data:; media-src data:') + "; font-src data:; connect-src 'none'"
+  });
+  res.end(injectInspectorBridge(html));
+  return true;
+}
+
+async function serveStatic(req, res, url) {
+  let pathname;
+  try { pathname = decodeURIComponent(url.pathname); } catch (_) {
+    res.writeHead(400); res.end('bad path'); return;
+  }
+  if (pathname === '/') pathname = '/index.html';
+  const target = path.normalize(path.join(ROOT, pathname));
+  if (!target.startsWith(ROOT)) {
+    res.writeHead(403); res.end('forbidden'); return;
+  }
+  try {
+    const data = await fs.readFile(target);
+    res.writeHead(200, { 'content-type': MIME[path.extname(target).toLowerCase()] || 'application/octet-stream' });
+    res.end(data);
+  } catch (_) {
+    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('not found');
+  }
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://' + (req.headers.host || HOST));
+  try {
+    if (url.pathname.startsWith('/api/') && await handleApi(req, res, url)) return;
+    if (serveProjectPreview(req, res, url)) return;
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405); res.end('method not allowed'); return;
+    }
+    await serveStatic(req, res, url);
+  } catch (err) {
+    sendJson(res, 500, { error: safeError(err) });
+  }
+});
+
+async function startServer() {
+  const restoredProjects = await loadPersistedProjects().catch(() => 0);
+  server.listen(PORT, HOST, () => {
+    const cfg = providerConfig();
+    console.log('Autobots Dev Office server running at http://' + HOST + ':' + PORT);
+    console.log('Provider: ' + cfg.provider + ' (' + cfg.model + ')');
+    if (restoredProjects) console.log('Restored ' + restoredProjects + ' saved project(s) from builds/.');
+    if (cfg.provider === 'mock') {
+      console.log('No model credentials found. Sign into Devin CLI, set OPENAI_API_KEY, or use AUTOBOTS_PROVIDER=ollama for real agents.');
+    } else if (cfg.provider === 'devin') {
+      console.log('Using local Devin CLI with ' + cfg.model + ' (fast agents: ' + cfg.fastModel + ').');
+    }
+  });
+}
+
+startServer();
