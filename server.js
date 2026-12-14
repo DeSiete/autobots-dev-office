@@ -2259,6 +2259,66 @@ async function runExternalRevision(project, feedback) {
   await persistProject(project).catch(() => null);
 }
 
+async function reloadProjectFilesFromDisk(project) {
+  const baseDir = workspaceBaseDir(project);
+  const scanned = await scanDirectoryFiles(baseDir);
+  const next = {};
+  for (const file of scanned.files) {
+    if (!file.editable || (!project.external && file.path === 'project.json')) continue;
+    const target = path.join(baseDir, ...file.path.split('/'));
+    try {
+      const data = await fs.readFile(target);
+      if (data.includes(0)) continue;
+      next[file.path] = data.toString('utf8');
+    } catch (_) {}
+  }
+  project.files = next;
+}
+
+// CLI mode: the user flipped the terminal to direct Devin CLI access. The agent
+// works inside the project's real folder with tool access — no office pipeline,
+// no forced web-app artifact. Whatever the user typed is the whole instruction.
+async function runCliAgentTask(project, instruction) {
+  if (project.status === 'running') return;
+  project.status = 'running';
+  project.cancelRequested = false;
+  project.updatedAt = new Date().toISOString();
+  const workDir = workspaceBaseDir(project);
+  const wasExternal = !!project.external;
+  setStage(project, 'cli-agent', 'CLI agent — Devin CLI working directly in the project folder', 'FORGE', 'Direct agent mode (no office pipeline): ' + workDir);
+  addEvent(project, 'YOU', 'CLI instruction: ' + instruction, 'cmd');
+  const promptText = [
+    'You are an AI coding agent operating directly inside this project directory, invoked from the Autobots Dev Office terminal.',
+    '',
+    'Do EXACTLY what the user instruction says — nothing more. Do not scaffold, generate, or rebuild the project into a web app unless the instruction explicitly asks for that.',
+    'Work only inside this directory. Read the relevant files first, then edit in place using the project\'s own conventions and stack.',
+    'Do not run destructive commands, do not install global dependencies, and do not delete files unless the instruction explicitly requires it.',
+    'If the project needs a dev server or build step to verify your work, you may run it briefly, then stop it.',
+    '',
+    'USER INSTRUCTION:',
+    instruction,
+    '',
+    'When finished, reply with a concise summary: what you changed, which files, and anything the user should verify.'
+  ].join('\n');
+  try {
+    const output = await callDevinCliAgent(project, 'FORGE', promptText, {
+      workDir,
+      action: 'CLI agent task',
+      timeoutMs: Number(process.env.DEVIN_CLI_TASK_TIMEOUT_MS || 900000)
+    });
+    addEvent(project, 'FORGE', 'CLI task complete. ' + String(output || '').trim().slice(-600), 'ok');
+    if (!wasExternal) await reloadProjectFilesFromDisk(project).catch(() => null);
+    setStage(project, wasExternal ? 'external-ready' : 'complete', wasExternal ? 'External project — ready for the next CLI instruction' : 'CLI task complete — project updated', 'FORGE', 'Idle.');
+    project.status = 'complete';
+  } catch (err) {
+    addEvent(project, 'FORGE', 'CLI task failed: ' + safeError(err), 'err');
+    setStage(project, wasExternal ? 'external-ready' : 'complete', 'CLI task failed — project unchanged, ready to retry', 'FORGE', 'Idle.');
+    project.status = 'complete';
+  }
+  project.updatedAt = new Date().toISOString();
+  await persistProject(project).catch(() => null);
+}
+
 async function runRevision(project, feedback, target, options = {}) {
   const priorStatus = project.status === 'running' ? 'complete' : project.status;
   const previousHtml = project.files['app/index.html'] || '';
@@ -2985,7 +3045,7 @@ async function handleApi(req, res, url) {
       sendJson(res, 400, { error: 'native folder picking is currently available only on Windows; paste the folder path instead' });
       return true;
     }
-    const script = 'Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; [System.Windows.Forms.Application]::EnableVisualStyles(); $owner = New-Object System.Windows.Forms.Form; $owner.Text = "Dev Office folder picker"; $owner.StartPosition = "CenterScreen"; $owner.Width = 1; $owner.Height = 1; $owner.ShowInTaskbar = $true; $owner.TopMost = $true; $owner.Opacity = 0.01; $owner.Show(); $owner.Activate(); $dialog = New-Object System.Windows.Forms.FolderBrowserDialog; $dialog.Description = "Choose the empty folder for this project"; $dialog.ShowNewFolderButton = $true; $dialog.SelectedPath = [Environment]::GetFolderPath("Desktop"); if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dialog.SelectedPath }; $owner.Close(); $owner.Dispose()';
+    const script = 'Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; [System.Windows.Forms.Application]::EnableVisualStyles(); $owner = New-Object System.Windows.Forms.Form; $owner.Text = "Dev Office folder picker"; $owner.StartPosition = "CenterScreen"; $owner.Width = 1; $owner.Height = 1; $owner.ShowInTaskbar = $true; $owner.TopMost = $true; $owner.Opacity = 0.01; $owner.Show(); $owner.Activate(); $dialog = New-Object System.Windows.Forms.FolderBrowserDialog; $dialog.Description = "Choose a project folder"; $dialog.ShowNewFolderButton = $true; $dialog.SelectedPath = [Environment]::GetFolderPath("Desktop"); if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dialog.SelectedPath }; $owner.Close(); $owner.Dispose()';
     const result = await runCommand('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-Command', script], { timeoutMs: 180000 });
     const picked = String(result.stdout || '').trim().split(/\r?\n/).filter(Boolean).pop() || '';
     if (!result.ok && !picked) {
@@ -3285,6 +3345,43 @@ async function handleApi(req, res, url) {
     addEvent(project, 'SYSTEM', 'Revision request accepted — DIRECTOR is interpreting it with project memory.' + (target ? ' Element target locked: ' + (target.selector || target.tag) : ''), 'ok');
     setImmediate(() => runRevision(project, feedback, target, { hirePrism: !!payload.hirePrism }));
     sendJson(res, 202, { id: project.id, status: 'running', revision: (Array.isArray(project.revisions) ? project.revisions.length : 0) + 1 });
+    return true;
+  }
+
+  const cliMatch = url.pathname.match(/^\/api\/project\/([a-z0-9-]+)\/cli$/i);
+  if (cliMatch && req.method === 'POST') {
+    if (!requireOfficeClient(req, res)) return true;
+    const project = projects.get(cliMatch[1]);
+    if (!project) {
+      sendJson(res, 404, { error: 'project not found' });
+      return true;
+    }
+    if (project.status === 'running' || project.status === 'stopping') {
+      sendJson(res, 409, { error: 'project is busy — stop the active work first', status: project.status });
+      return true;
+    }
+    let payload;
+    try { payload = JSON.parse(await readBody(req) || '{}'); } catch (_) {
+      sendJson(res, 400, { error: 'invalid JSON body' });
+      return true;
+    }
+    const instruction = String(payload.prompt || payload.feedback || '').trim();
+    if (!instruction) {
+      sendJson(res, 400, { error: 'prompt is required' });
+      return true;
+    }
+    if (instruction.length > MAX_PROMPT_CHARS) {
+      sendJson(res, 413, { error: 'prompt is too long' });
+      return true;
+    }
+    const workDir = workspaceBaseDir(project);
+    if (!workDir || !fsSync.existsSync(workDir)) {
+      sendJson(res, 409, { error: 'project has no folder on disk for the CLI agent to work in' });
+      return true;
+    }
+    addEvent(project, 'SYSTEM', 'CLI instruction accepted — the Devin CLI agent will work directly in ' + workDir + ' (no office pipeline).', 'ok');
+    setImmediate(() => runCliAgentTask(project, instruction));
+    sendJson(res, 202, { id: project.id, status: 'running', mode: 'cli' });
     return true;
   }
 

@@ -759,6 +759,7 @@
           <button id="btnStartProject" type="button" title="Open the guided new-project brief builder" class="btn-pixel whitespace-nowrap px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold border border-emerald-400/40">Start a Project</button>
           <button id="btnCommand" class="btn-pixel px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold border border-amber-400/40">Send</button>
           <button id="btnProjectLock" title="Project lock — when on, everything you type is treated as an edit to the current project; new projects are blocked until you unlock" class="px-2 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-300 text-xs border border-slate-600">🔓</button>
+          <button id="btnCliMode" title="Devin CLI mode — when ON, everything you type goes straight to the Devin CLI agent working inside the open project folder. No office pipeline, no forced web-app generation." class="px-2 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-300 text-xs border border-slate-600">CLI</button>
         </div>
       </div>
 
@@ -795,6 +796,7 @@
                 <button id="btnAutoRetryBuild" title="Automatically retry failures immediately — server build errors retry the project, and individual bot errors retry their current task" aria-pressed="false" class="px-2.5 py-1 rounded-md bg-slate-700 hover:bg-slate-600 text-white font-semibold border border-slate-500/40">Auto Retry</button>
               </div>
               <div class="output-action-group" aria-label="Workspace controls">
+                <button id="btnOpenExternalFolder" title="Open an existing project folder from this PC so the bots can edit it directly" class="px-2.5 py-1 rounded-md bg-teal-800 hover:bg-teal-700 text-teal-100 font-semibold border border-teal-500/40">Open Folder</button>
                 <button id="btnNewWorkspace" title="Start fresh — clear the current project from this workspace without deleting its saved files, and do not restore it automatically" class="px-2.5 py-1 rounded-md bg-sky-800/90 hover:bg-sky-700 text-sky-100 font-semibold border border-sky-500/40">New</button>
                 <button id="btnClearTerminal" title="Clear the Build Monitor terminal log" class="px-2.5 py-1 rounded-md bg-slate-700 hover:bg-slate-600 text-slate-100 font-semibold border border-slate-500/40">Clear</button>
               </div>
@@ -4916,6 +4918,58 @@
       }
     }
 
+    async function beginCliCommand(instruction) {
+      if (activeServerProjectId || buildActive) {
+        terminalLog('SYSTEM', 'The CLI agent is still working — wait for it to finish or press Stop first.', 'warn');
+        setOutputTab('terminal');
+        return;
+      }
+      const projectId = currentServerProjectId;
+      if (!projectId) {
+        terminalLog('SYSTEM', 'CLI mode needs an open project folder. Use Open Folder to pick your project, or build one first.', 'warn');
+        setOutputTab('terminal');
+        return;
+      }
+      const serverInfo = await autobotsServerPromise;
+      if (!serverInfo) {
+        terminalLog('SYSTEM', 'CLI mode requires the Autobots server. Start it with: node server.js', 'warn');
+        setOutputTab('terminal');
+        return;
+      }
+      let seenEvents = 0;
+      try {
+        const projResp = await fetch('/api/project/' + encodeURIComponent(projectId), { cache: 'no-store' });
+        if (projResp.ok) {
+          const proj = await projResp.json();
+          seenEvents = (proj.events || []).length;
+        }
+      } catch (_) {}
+      const token = ++serverBuildToken;
+      terminalLog('SYSTEM', '────────────────────────────────────────────────────────', 'info');
+      terminalLog('YOU', instruction, 'cmd');
+      terminalLog('SYSTEM', 'CLI mode: sending straight to the Devin CLI agent inside the project folder — no office pipeline, no forced web app.', 'ok');
+      logActivity('YOU', 'FORGE', '⚡ CLI instruction: ' + instruction.slice(0, 90), 'cyan');
+      setServerOfficeWork('FORGE', 'CLI agent working directly in the project folder');
+      setOutputTab('terminal');
+      try {
+        const response = await fetch('/api/project/' + encodeURIComponent(projectId) + '/cli', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-autobots-client': 'office-terminal' },
+          body: JSON.stringify({ prompt: instruction })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status));
+        activeServerProjectId = projectId;
+        terminalLog('SYSTEM', 'Server accepted CLI task for project ' + projectId + '.', 'ok');
+        updateBuildControls();
+        pollServerProject(projectId, token, seenEvents);
+      } catch (err) {
+        terminalLog('SYSTEM', 'CLI task request failed: ' + err.message, 'err');
+        clearServerOfficeWork();
+        updateBuildControls();
+      }
+    }
+
     async function beginAutoProjectBuild(prompt, options = {}) {
       if (!options.autoRetry) {
         cancelPendingAutoRetry();
@@ -5354,16 +5408,31 @@
         terminalLog('SYSTEM', label + ' failed: ' + err.message, 'err');
       }
     }
-    const btnOpenFolderEl = document.getElementById('btnOpenFolder');
-    if (btnOpenFolderEl) btnOpenFolderEl.addEventListener('click', async () => {
-      const input = window.prompt('Full path to the project folder (e.g. C:\\Users\\you\\Downloads\\my-repo):');
-      if (!input || !input.trim()) return;
-      terminalLog('SYSTEM', 'Opening external folder: ' + input.trim(), 'info');
+    async function pickExternalProjectPath() {
+      try {
+        const response = await fetch('/api/pick-folder', {
+          method: 'POST',
+          headers: { 'x-autobots-client': 'office-terminal' }
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status));
+        return data.path || null;
+      } catch (err) {
+        terminalLog('SYSTEM', 'Native folder picker unavailable (' + err.message + '); paste the folder path instead.', 'warn');
+        const input = window.prompt('Full path to the project folder (e.g. C:\\Users\\you\\Downloads\\my-repo):');
+        return input && input.trim() ? input.trim() : null;
+      }
+    }
+
+    async function openExternalProjectFolder() {
+      const folderPath = await pickExternalProjectPath();
+      if (!folderPath) return;
+      terminalLog('SYSTEM', 'Opening external folder: ' + folderPath, 'info');
       try {
         const response = await fetch('/api/open-folder', {
           method: 'POST',
           headers: { 'content-type': 'application/json', 'x-autobots-client': 'office-terminal' },
-          body: JSON.stringify({ path: input.trim() })
+          body: JSON.stringify({ path: folderPath })
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status));
@@ -5373,7 +5442,12 @@
       } catch (err) {
         terminalLog('SYSTEM', 'Open folder failed: ' + err.message, 'err');
       }
-    });
+    }
+
+    const btnOpenFolderEl = document.getElementById('btnOpenFolder');
+    const btnOpenExternalFolderEl = document.getElementById('btnOpenExternalFolder');
+    if (btnOpenFolderEl) btnOpenFolderEl.addEventListener('click', openExternalProjectFolder);
+    if (btnOpenExternalFolderEl) btnOpenExternalFolderEl.addEventListener('click', openExternalProjectFolder);
 
     const btnPushGithubEl = document.getElementById('btnPushGithub');
     const btnDeployFirebaseEl = document.getElementById('btnDeployFirebase');
@@ -7952,6 +8026,27 @@
 
     let projectLockEnabled = false;
     try { projectLockEnabled = localStorage.getItem('autobots_project_lock') === 'true'; } catch (_) {}
+    let cliModeEnabled = false;
+    try { cliModeEnabled = localStorage.getItem('autobots_cli_mode') === '1'; } catch (_) {}
+
+    function updateCliModeButton() {
+      const btn = document.getElementById('btnCliMode');
+      const input = document.getElementById('commandInput');
+      if (btn) {
+        btn.textContent = cliModeEnabled ? 'CLI ⚡' : 'CLI';
+        btn.className = cliModeEnabled
+          ? 'px-2 py-1.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-cyan-50 text-xs border border-cyan-400/60 font-semibold'
+          : 'px-2 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-300 text-xs border border-slate-600';
+        btn.title = cliModeEnabled
+          ? 'CLI mode ON — everything you type goes straight to the Devin CLI agent inside the open project folder. Click to return to office mode.'
+          : 'Devin CLI mode — when ON, everything you type goes straight to the Devin CLI agent working inside the open project folder. No office pipeline, no forced web-app generation.';
+      }
+      if (input) {
+        input.placeholder = cliModeEnabled
+          ? 'CLI mode: type any instruction for the agent in your project folder — e.g. \'fix the login bug\' · \'add dark mode\''
+          : "Build: 'build a coffee shop site' · Edit: 'make the hero darker' · New project: 'new: build a…' · Bots: 'tester audit this build'";
+      }
+    }
 
     function updateProjectLockButton() {
       const btn = document.getElementById('btnProjectLock');
@@ -8017,6 +8112,11 @@
         }
         const fresh = raw.replace(/^new\s*:\s*/i, '').trim();
         if (fresh) beginAutoProjectBuild(fresh, requestedWorkspacePath ? { workspacePath: requestedWorkspacePath } : {});
+        return;
+      }
+
+      if (cliModeEnabled) {
+        beginCliCommand(raw);
         return;
       }
 
@@ -8352,6 +8452,18 @@
         terminalLog('SYSTEM', projectLockEnabled
           ? 'Project lock ON — everything you type now edits the current project; new projects are blocked.'
           : 'Project lock OFF — new project prompts are allowed again.', projectLockEnabled ? 'ok' : 'info');
+      });
+    }
+    const cliModeBtn = document.getElementById('btnCliMode');
+    if (cliModeBtn) {
+      updateCliModeButton();
+      cliModeBtn.addEventListener('click', () => {
+        cliModeEnabled = !cliModeEnabled;
+        try { localStorage.setItem('autobots_cli_mode', cliModeEnabled ? '1' : '0'); } catch (_) {}
+        updateCliModeButton();
+        terminalLog('SYSTEM', cliModeEnabled
+          ? 'CLI mode ON — your instructions go straight to the Devin CLI agent in the open project folder.'
+          : 'CLI mode OFF — back to the office pipeline (Director → specialists → Forge).', cliModeEnabled ? 'ok' : 'info');
       });
     }
     const inspectBtn = document.getElementById('btnInspectElement');
