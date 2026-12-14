@@ -446,9 +446,15 @@ async function callDevinCli(system, user, options, cfg) {
       let settled = false;
       const timeoutMs = options.timeoutMs || cfg.timeoutMs || 180000;
       let timeout;
+      const stallMs = Number(options.stallMs || process.env.DEVIN_STALL_MS || 180000);
+      const stallGraceMs = Number(process.env.DEVIN_STALL_GRACE_MS || 45000);
+      const spawnAt = Date.now();
+      let lastGrowthAt = Date.now();
+      let lastLen = 0;
 
       function cleanup() {
         clearTimeout(timeout);
+        clearInterval(stallWatch);
         if (options.signal) options.signal.removeEventListener('abort', onAbort);
       }
       function resolveOnce(value) {
@@ -482,6 +488,22 @@ async function callDevinCli(system, user, options, cfg) {
         killChild();
         rejectOnce(new Error('Devin CLI timed out after ' + Math.round(timeoutMs / 1000) + 's'));
       }, timeoutMs);
+
+      const stallWatch = setInterval(() => {
+        if (settled) return;
+        if (stdout.length !== lastLen) {
+          lastLen = stdout.length;
+          lastGrowthAt = Date.now();
+          return;
+        }
+        const silentFor = Date.now() - lastGrowthAt;
+        const runningFor = Date.now() - spawnAt;
+        if (runningFor > stallGraceMs && silentFor > stallMs) {
+          killChild();
+          rejectOnce(new Error('Devin CLI stalled — no output for ' + Math.round(silentFor / 1000) + 's (model tier unresponsive); killed early so the fast retry can take over'));
+        }
+      }, 10000);
+      stallWatch.unref && stallWatch.unref();
 
       if (options.signal) {
         if (options.signal.aborted) onAbort();
@@ -605,8 +627,14 @@ async function callDevinCliAgent(project, agent, promptText, options = {}) {
       let aborted = false;
       let settled = false;
       const timeoutMs = options.timeoutMs || 600000;
+      const stallMs = Number(options.stallMs || process.env.DEVIN_STALL_MS || 240000);
+      const stallGraceMs = Number(process.env.DEVIN_STALL_GRACE_MS || 60000);
+      const spawnAt = Date.now();
+      let lastGrowthAt = Date.now();
+      let lastLen = 0;
       function cleanup() {
         clearTimeout(timer);
+        clearInterval(agentStallWatch);
         controller.signal.removeEventListener('abort', onAbort);
       }
       function resolveOnce(value) { if (!settled) { settled = true; cleanup(); resolve(value); } }
@@ -625,6 +653,22 @@ async function callDevinCliAgent(project, agent, promptText, options = {}) {
         killChild();
         rejectOnce(new Error('Devin CLI agent timed out after ' + Math.round(timeoutMs / 1000) + 's'));
       }, timeoutMs);
+      const agentStallWatch = setInterval(() => {
+        if (settled) return;
+        if (stdout.length !== lastLen) {
+          lastLen = stdout.length;
+          lastGrowthAt = Date.now();
+          return;
+        }
+        const silentFor = Date.now() - lastGrowthAt;
+        const runningFor = Date.now() - spawnAt;
+        if (runningFor > stallGraceMs && silentFor > stallMs) {
+          killChild();
+          rejectOnce(new Error('Devin CLI agent stalled — no output for ' + Math.round(silentFor / 1000) + 's; killed early'));
+        }
+      }, 10000);
+      agentStallWatch.unref && agentStallWatch.unref();
+
       if (controller.signal.aborted) onAbort();
       else controller.signal.addEventListener('abort', onAbort, { once: true });
       child.stdout.on('data', chunk => { stdout += chunk; });
