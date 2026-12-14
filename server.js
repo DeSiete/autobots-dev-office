@@ -55,7 +55,7 @@ const MAX_PROMPT_CHARS = 12000;
 const projects = new Map();
 
 const BOT_MODEL_TIERS = ['swe-2-1-low', 'swe-2-1-medium', 'swe-2-1', 'swe-2-1-high', 'swe-2-1-xhigh', 'swe-2-1-max'];
-const BOT_ROSTER = ['DIRECTOR', 'ORACLE', 'FLOW', 'PIXEL', 'PRISM', 'FORGE', 'REEL', 'SENTRY', 'SHIELD', 'SCRIBE', 'DEPLOY', 'GITBOT'];
+const BOT_ROSTER = ['DIRECTOR', 'ORACLE', 'FLOW', 'PIXEL', 'PRISM', 'FORGE', 'STYLER', 'CIRCUIT', 'REEL', 'SENTRY', 'SHIELD', 'SCRIBE', 'DEPLOY', 'GITBOT'];
 const CONFIG_PATH = path.join(ROOT, 'autobots.config.json');
 const STATS_PATH = path.join(ROOT, 'builds', '.stats.json');
 
@@ -67,6 +67,8 @@ function defaultBotModels() {
     PIXEL: 'swe-2-1-low',
     PRISM: 'swe-2-1-high',
     FORGE: 'swe-2-1-medium',
+    STYLER: 'swe-2-1-medium',
+    CIRCUIT: 'swe-2-1-medium',
     REEL: 'swe-2-1-medium',
     SENTRY: 'swe-2-1-medium',
     SHIELD: 'swe-2-1-low',
@@ -1572,6 +1574,104 @@ async function collectReelResult(project, reelPromise) {
   return null;
 }
 
+function stripCodeFences(text) {
+  let out = String(text || '').trim();
+  out = out.replace(/^\`\`\`[a-z]*\s*/i, '').replace(/\`\`\`\s*$/, '');
+  return out.trim();
+}
+
+function forgeSkeletonSystem() {
+  return [
+    'You are FORGE, the lead front-end engineer in a three-developer team.',
+    'Your job in this pass: build ONLY the complete HTML skeleton of the product — structure, sections, content, and copy — plus a class/id contract for your teammates.',
+    'A CSS specialist (STYLER) and a JavaScript specialist (CIRCUIT) will work in parallel against your skeleton afterwards, so the markup must be complete and final.',
+    'Requirements:',
+    '- Return one complete HTML document. Include every section, all real copy, all interactive element placeholders (buttons, inputs, containers), semantic tags, and meaningful class names/ids.',
+    '- Include exactly one empty style tag in the head written as: <style data-team-css>/*TEAM_CSS*/</style>',
+    '- Include exactly one script tag before </body> written as: <script data-team-js>/*TEAM_JS*/</scr' + 'ipt>',
+    '- You MAY include a tiny critical inline base style (body margin, box-sizing) but nothing more — visual design belongs to STYLER.',
+    '- Use data attributes and stable class names consistently; your teammates depend on them.',
+    '- Real concise copy derived from the product concept; no lorem ipsum. No external scripts/styles/fonts.',
+    '- No commentary, no markdown fences.'
+  ].join('\n');
+}
+
+function stylerSystem() {
+  return [
+    'You are STYLER, an elite CSS specialist in a three-developer team. FORGE built the HTML skeleton; CIRCUIT writes behavior in parallel.',
+    'Return ONLY the complete CSS for the artifact — no HTML, no markdown fences, no commentary.',
+    'Requirements:',
+    '- Style every section and element in the provided skeleton using its exact class names and ids. Do not invent selectors that do not exist in the skeleton.',
+    '- Deliver the full visual system from the design document: palette, typography scale, spacing rhythm, shadows, gradients, depth, responsive breakpoints (mobile-first plus desktop), focus-visible states, hover micro-interactions, and accessible contrast.',
+    '- The design must look like a real purpose-built product, never a generic template.',
+    '- The skeleton may reserve space for a hero background video (class or data attribute) — style accordingly if present.',
+    '- Use modern CSS: custom properties, clamp() fluid sizing, grid/flex. No external fonts or imports.'
+  ].join('\n');
+}
+
+function circuitSystem() {
+  return [
+    'You are CIRCUIT, an elite JavaScript specialist in a three-developer team. FORGE built the HTML skeleton; STYLER writes visuals in parallel.',
+    'Return ONLY the complete JavaScript for the artifact — no HTML, no markdown fences, no commentary, no script tags.',
+    'Requirements:',
+    '- Wire every interactive element present in the skeleton using its exact ids, classes, and data attributes. Do not reference elements that do not exist.',
+    '- Implement the primary workflow end-to-end: state, events, feedback, persistence in localStorage where useful, empty/error/success states.',
+    '- Vanilla JS only, defensive and self-contained inside a DOMContentLoaded handler. No external libraries, no network calls.',
+    '- Never throw on missing elements — guard every lookup.'
+  ].join('\n');
+}
+
+function assembleTeamArtifact(skeleton, css, js) {
+  let out = skeleton;
+  const cleanCss = stripCodeFences(css).replace(/<\/style/gi, '<\\/style');
+  const cleanJs = stripCodeFences(js).replace(/<\/script/gi, '<\\/script');
+  if (/\/\*TEAM_CSS\*\//.test(out)) {
+    out = out.replace(/\/\*TEAM_CSS\*\//, () => cleanCss);
+  } else if (/<\/head>/i.test(out)) {
+    out = out.replace(/<\/head>/i, '<style data-team-css>\n' + cleanCss + '\n</style></head>');
+  } else {
+    out = '<style data-team-css>\n' + cleanCss + '\n</style>' + out;
+  }
+  if (/\/\*TEAM_JS\*\//.test(out)) {
+    out = out.replace(/\/\*TEAM_JS\*\//, () => cleanJs);
+  } else if (/<\/body>/i.test(out)) {
+    out = out.replace(/<\/body>/i, '<script data-team-js>\n' + cleanJs + '\n</scr' + 'ipt></body>');
+  } else {
+    out = out + '\n<script data-team-js>\n' + cleanJs + '\n</scr' + 'ipt>';
+  }
+  return out;
+}
+
+async function forgeTeamGenerate(project, plan, uxText, designText, forgeTimeoutMs) {
+  const specText = planMarkdown(plan, project.prompt);
+  setStage(project, 'implementation', 'Team implementation — Forge building the skeleton', 'FORGE', 'Lead dev is building the HTML skeleton; CSS and JS specialists join in parallel right after.');
+  const skeletonContext = 'Build the HTML skeleton for this product. Design must be recognizably tailored to this exact product.\n\nSPEC:\n' + specText + '\n\nUX:\n' + uxText + '\n\nRemember: structure and copy only — STYLER and CIRCUIT depend on your exact class names, ids, and data attributes.';
+  const skeletonRaw = await runPersona(project, 'FORGE', forgeSkeletonSystem(), skeletonContext,
+    () => '', { action: 'team skeleton generation', maxTokens: 7000, temperature: 0.28, timeoutMs: forgeTimeoutMs, required: true });
+  const skeleton = extractHtml(skeletonRaw);
+  if (!skeleton || skeleton.length < 1500 || !/<html/i.test(skeleton)) {
+    throw new Error('team skeleton generation produced no usable structure');
+  }
+
+  const contractNote = '\n\nSHARED CONTRACT — the exact HTML skeleton your work must target:\n' + skeleton.slice(0, 45000);
+  setStage(project, 'implementation', 'Team implementation — Styler and Circuit coding in parallel', 'STYLER', 'Two specialists are writing CSS and JavaScript simultaneously against the shared skeleton.');
+  const parallelWork = [
+    runPersona(project, 'STYLER', stylerSystem(),
+      'Write the complete CSS for this product.\n\nSPEC excerpt:\n' + specText.slice(0, 9000) + '\n\nDESIGN:\n' + designText + contractNote,
+      () => '', { action: 'team css generation', maxTokens: 7000, temperature: 0.28, timeoutMs: forgeTimeoutMs, required: true }),
+    runPersona(project, 'CIRCUIT', circuitSystem(),
+      'Write the complete JavaScript for this product.\n\nSPEC excerpt:\n' + specText.slice(0, 9000) + '\n\nUX:\n' + uxText + contractNote,
+      () => '', { action: 'team js generation', maxTokens: 7000, temperature: 0.3, timeoutMs: forgeTimeoutMs, required: true })
+  ];
+  const results = await Promise.allSettled(parallelWork);
+  const css = results[0].status === 'fulfilled' ? results[0].value : '';
+  const js = results[1].status === 'fulfilled' ? results[1].value : '';
+  if (!css || css.length < 800) throw new Error('STYLER produced no usable CSS' + (results[0].reason ? ' (' + safeError(results[0].reason) + ')' : ''));
+  if (!js || js.length < 200) throw new Error('CIRCUIT produced no usable JavaScript' + (results[1].reason ? ' (' + safeError(results[1].reason) + ')' : ''));
+  addEvent(project, 'STYLER', 'CSS complete (' + (css.length / 1024).toFixed(1) + ' KB) and CIRCUIT JS complete (' + (js.length / 1024).toFixed(1) + ' KB) — assembling the artifact.', 'ok');
+  return assembleTeamArtifact(skeleton, css, js);
+}
+
 async function runBuild(project) {
   try {
     const cfg = providerConfig();
@@ -1696,7 +1796,29 @@ async function runBuild(project) {
       return { html: generated, issues: validateHtml(generated, { strictProductDesign: !usingMockProvider, prompt: project.prompt }) };
     }
 
-    const attempts = [
+    if (project.forgeTeam && botActive('STYLER') && botActive('CIRCUIT') && !usingMockProvider) {
+      try {
+        const teamHtml = await forgeTeamGenerate(project, plan, uxText, designText, forgeTimeoutMs);
+        const teamIssues = validateHtml(teamHtml, { strictProductDesign: true, prompt: project.prompt });
+        if (!teamIssues.length) {
+          html = teamHtml;
+          validationIssues = [];
+          addEvent(project, 'FORGE', 'Team assembly accepted — three developers shipped the artifact together.', 'ok');
+        } else {
+          generationFailures.push('team assembly failed validation: ' + teamIssues.join('; '));
+          addEvent(project, 'FORGE', 'Team assembly failed validation (' + teamIssues.join('; ') + '). Falling back to single-dev generation.', 'warn');
+        }
+      } catch (err) {
+        if (err.code === 'BUILD_CANCELLED') throw err;
+        generationFailures.push('team generation failed: ' + safeError(err));
+        markProjectDegraded(project, 'FORGE', 'team generation', err);
+        addEvent(project, 'FORGE', 'Team generation failed (' + safeError(err) + '). Falling back to single-dev generation.', 'warn');
+      }
+    } else if (project.forgeTeam) {
+      addEvent(project, 'FORGE', 'Forge Team requested but STYLER or CIRCUIT is deactivated — using single-dev generation. Enable them in the Bots panel.', 'warn');
+    }
+
+    const attempts = html ? [] : [
       { context: forgeContext, action: 'application generation', fast: false, timeoutMs: forgeTimeoutMs },
       { context: forgeRetryContext, action: 'application generation retry', fast: true, timeoutMs: forgeRetryTimeoutMs }
     ];
@@ -2400,6 +2522,7 @@ async function handleApi(req, res, url) {
       revisions: [],
       hirePrism: !!payload.hirePrism,
       hireReel: !!payload.hireReel,
+      forgeTeam: !!payload.forgeTeam,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };

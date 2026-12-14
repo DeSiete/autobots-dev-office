@@ -751,6 +751,10 @@
             <input type="checkbox" id="hireReelToggle" class="accent-pink-400" />
             <span>🎬 REEL <span class="text-slate-600">hero video</span></span>
           </label>
+          <label class="inline-flex items-center gap-1 cursor-pointer hover:text-amber-300" title="FORGE TEAM — three developers instead of one: Forge builds the skeleton, then STYLER (CSS) and CIRCUIT (JavaScript) code in parallel. Faster wall-clock for big apps.">
+            <input type="checkbox" id="forgeTeamToggle" class="accent-amber-400" />
+            <span>⚡ FORGE TEAM <span class="text-slate-600">3 devs</span></span>
+          </label>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <span class="text-sm">🗣️</span>
@@ -2993,6 +2997,8 @@
       FLOW: { avatar: '📐', role: 'ux architecture · user journeys' },
       PIXEL: { avatar: '🎨', role: 'visual design · tokens · palette' },
       PRISM: { avatar: '💎', role: 'master designer · hire for polish' },
+      STYLER: { avatar: '🖌️', role: 'css specialist · forge team' },
+      CIRCUIT: { avatar: '⚙️', role: 'javascript specialist · forge team' },
       REEL: { avatar: '🎬', role: 'motion graphics · hero video' },
       GITBOT: { avatar: '🐙', role: 'github push · versioning' },
       FORGE: { avatar: '⚡', role: 'implementation · artifact generation' },
@@ -4111,11 +4117,12 @@
     function hireSpecialists() {
       const prism = document.getElementById('hirePrismToggle');
       const reel = document.getElementById('hireReelToggle');
-      return { hirePrism: !!(prism && prism.checked), hireReel: !!(reel && reel.checked) };
+      const team = document.getElementById('forgeTeamToggle');
+      return { hirePrism: !!(prism && prism.checked), hireReel: !!(reel && reel.checked), forgeTeam: !!(team && team.checked) };
     }
 
     function initHireToggles() {
-      for (const [id, key] of [['hirePrismToggle', 'hirePrism'], ['hireReelToggle', 'hireReel']]) {
+      for (const [id, key] of [['hirePrismToggle', 'hirePrism'], ['hireReelToggle', 'hireReel'], ['forgeTeamToggle', 'forgeTeam']]) {
         const el = document.getElementById(id);
         if (!el) continue;
         try { el.checked = localStorage.getItem('autobots.' + key) === '1'; } catch (_) {}
