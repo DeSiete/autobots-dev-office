@@ -563,11 +563,6 @@
       transform: none;
       filter: none;
     }
-    .output-menu-panel #btnAutoRetryBuild.bg-emerald-700 {
-      color: #a7f3d0 !important;
-      background: rgba(6, 95, 70, .38) !important;
-      border-color: rgba(16, 185, 129, .34) !important;
-    }
     .output-menu-panel #btnDeleteProject {
       color: #fca5a5 !important;
     }
@@ -797,6 +792,7 @@
               <div class="output-action-group" aria-label="Build controls">
                 <button id="btnStopBuild" title="Stop the current build" class="px-2.5 py-1 rounded-md bg-rose-800/80 hover:bg-rose-700 text-rose-100 font-semibold border border-rose-500/40 opacity-40 cursor-not-allowed" disabled>Stop</button>
                 <button id="btnRetryBuild" title="Repair the damage in this project — skips the full pipeline and sends known defects straight to the specialists. Full rebuild only if there is nothing to heal." class="px-2.5 py-1 rounded-md bg-amber-800/80 hover:bg-amber-700 text-amber-100 font-semibold border border-amber-500/40 opacity-40 cursor-not-allowed" disabled>Retry</button>
+                <button id="btnAutoRetryBuild" title="Automatically retry failures immediately — server build errors retry the project, and individual bot errors retry their current task" aria-pressed="false" class="px-2.5 py-1 rounded-md bg-slate-700 hover:bg-slate-600 text-white font-semibold border border-slate-500/40">Auto Retry</button>
               </div>
               <div class="output-action-group" aria-label="Export app">
                 <button id="btnDownloadApp" title="Download a standalone HTML app" class="px-2.5 py-1 rounded-md bg-emerald-800/90 hover:bg-emerald-700 text-emerald-100 font-semibold border border-emerald-500/40">Download HTML</button>
@@ -806,7 +802,6 @@
                 <div class="output-menu-panel" role="menu" aria-label="Project actions">
                   <button id="btnSaveProject" title="Save a project snapshot" class="px-2.5 py-1 rounded-md bg-sky-800/80 hover:bg-sky-700 text-sky-100 font-semibold border border-sky-500/40 opacity-40 cursor-not-allowed" disabled>Save snapshot</button>
                   <button id="btnSaveFiles" title="Download all generated files as a ZIP" class="px-2.5 py-1 rounded-md bg-violet-800/80 hover:bg-violet-700 text-violet-100 font-semibold border border-violet-500/40 opacity-40 cursor-not-allowed" disabled>Download ZIP</button>
-                  <button id="btnAutoRetryBuild" title="Automatically retry failed server builds up to 5 times with backoff" class="px-2.5 py-1 rounded-md bg-slate-700 hover:bg-slate-600 text-white font-semibold border border-slate-500/40">Auto Retry</button>
                   <div class="output-menu-separator" aria-hidden="true"></div>
                   <button id="btnPushGithub" title="Push this project to a private GitHub repository (needs GITHUB_TOKEN in .env)" class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold border border-slate-400/40 opacity-40 cursor-not-allowed" disabled>Push to GitHub</button>
                   <button id="btnDeployFirebase" title="Deploy this project live to Firebase Hosting (needs FIREBASE_PROJECT_ID + FIREBASE_TOKEN in .env)" class="px-2.5 py-1 rounded-md bg-orange-800 hover:bg-orange-700 text-orange-100 font-semibold border border-orange-500/40 opacity-40 cursor-not-allowed" disabled>Deploy to Firebase</button>
@@ -2778,6 +2773,7 @@
     let autoRetryTimer = null;
     let autoRetryAttempt = 0;
     let autoRetryEnabled = false;
+    let autoRetryStageRetries = 1;
     try {
       autoRetryEnabled = localStorage.getItem('autobotsAutoRetry') === '1';
     } catch (_) {}
@@ -2983,9 +2979,23 @@
     function updateAutoRetryButton() {
       if (!btnAutoRetryBuildEl) return;
       btnAutoRetryBuildEl.textContent = autoRetryEnabled ? 'Auto Retry ON' : 'Auto Retry';
+      btnAutoRetryBuildEl.setAttribute('aria-pressed', autoRetryEnabled ? 'true' : 'false');
       btnAutoRetryBuildEl.className = 'px-2.5 py-1 rounded-md text-white font-semibold border ' + (autoRetryEnabled
         ? 'bg-emerald-700 hover:bg-emerald-600 border-emerald-500/40'
         : 'bg-slate-700 hover:bg-slate-600 border-slate-500/40');
+    }
+
+    async function persistAutoRetryPreference(enabled) {
+      const response = await fetch('/api/config', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', 'x-autobots-client': 'office-terminal' },
+        body: JSON.stringify({ autoRetry: !!enabled })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status));
+      if (typeof data.autoRetry !== 'boolean') throw new Error('the running server does not support shared auto retry yet — restart node server.js');
+      if (Number.isFinite(data.stageRetries)) autoRetryStageRetries = data.stageRetries;
+      return data;
     }
 
     function cancelPendingAutoRetry() {
@@ -3007,21 +3017,21 @@
 
       autoRetryAttempt++;
       const attempt = autoRetryAttempt;
-      const delayMs = Math.min(30000, 2500 * Math.pow(2, attempt - 1));
       cancelPendingAutoRetry();
-      terminalLog('SYSTEM', 'Auto retry ' + attempt + '/' + AUTO_RETRY_MAX_ATTEMPTS + ' scheduled in ' + Math.round(delayMs / 1000) + 's — ' + reason, 'warn');
+      terminalLog('SYSTEM', 'Auto retry ' + attempt + '/' + AUTO_RETRY_MAX_ATTEMPTS + ' starting immediately — ' + reason, 'warn');
       autoRetryTimer = setTimeout(async () => {
         autoRetryTimer = null;
         if (!autoRetryEnabled || activeServerProjectId || buildActive) return;
         if (!outputState.project || outputState.project.prompt !== prompt) return;
         terminalLog('SYSTEM', 'Auto retrying build with the original prompt (' + attempt + '/' + AUTO_RETRY_MAX_ATTEMPTS + ').', 'warn');
         try {
-          await beginAutoProjectBuild(prompt, { autoRetry: true, serverOnly: true });
+          if (currentServerProjectId) await retryCurrentBuild({ automatic: true });
+          else await beginAutoProjectBuild(prompt, { autoRetry: true, serverOnly: true });
         } catch (err) {
           terminalLog('SYSTEM', 'Auto retry request failed: ' + err.message, 'err');
           scheduleAutoRetry('the retry request itself failed');
         }
-      }, delayMs);
+      }, 0);
       updateBuildControls();
       return true;
     }
@@ -3057,7 +3067,7 @@
         dotTone = 'bg-emerald-400 animate-pulse';
       } else if (retryPending) {
         label = 'Retry Pending';
-        detail = 'The office is waiting to retry a failed server build.';
+        detail = 'The office is immediately retrying a failed server build.';
         badgeTone = 'bg-amber-500/20 text-amber-300 border-amber-500/40';
         dotTone = 'bg-amber-400 animate-pulse';
       } else if (queuedRevisions) {
@@ -3983,6 +3993,16 @@
       }
     }
     let autobotsServerPromise = detectAutobotsServer();
+    autobotsServerPromise.then(info => {
+      if (!info || typeof info.autoRetry !== 'boolean') return;
+      autoRetryEnabled = !!info.autoRetry;
+      if (Number.isFinite(info.stageRetries)) autoRetryStageRetries = info.stageRetries;
+      try {
+        localStorage.setItem('autobotsAutoRetry', autoRetryEnabled ? '1' : '0');
+      } catch (_) {}
+      updateAutoRetryButton();
+      updateBuildControls();
+    });
 
     function clearServerOfficeWork(exceptWorkerId = null) {
       WORKERS.forEach(w => {
@@ -4675,7 +4695,7 @@
       terminalLog('SYSTEM', 'Deleted the local project output from the browser workspace.', 'ok');
     }
 
-    async function retryCurrentBuild() {
+    async function retryCurrentBuild(options = {}) {
       if (activeServerProjectId || (outputState.project && buildActive)) {
         terminalLog('SYSTEM', 'A build is already running. Stop it before retrying.', 'warn');
         setOutputTab('terminal');
@@ -4715,7 +4735,7 @@
       } else {
         terminalLog('SYSTEM', 'No server project is active — running a full rebuild.', 'warn');
       }
-      await beginAutoProjectBuild(prompt);
+      await beginAutoProjectBuild(prompt, options.automatic ? { autoRetry: true, serverOnly: true } : {});
     }
 
     async function stopCurrentBuild() {
@@ -4751,20 +4771,26 @@
 
     if (btnStopBuildEl) btnStopBuildEl.addEventListener('click', stopCurrentBuild);
     if (btnRetryBuildEl) btnRetryBuildEl.addEventListener('click', retryCurrentBuild);
-    if (btnAutoRetryBuildEl) btnAutoRetryBuildEl.addEventListener('click', () => {
+    if (btnAutoRetryBuildEl) btnAutoRetryBuildEl.addEventListener('click', async () => {
       autoRetryEnabled = !autoRetryEnabled;
       try {
         localStorage.setItem('autobotsAutoRetry', autoRetryEnabled ? '1' : '0');
       } catch (_) {}
       if (!autoRetryEnabled) {
         cancelPendingAutoRetry();
-        terminalLog('SYSTEM', 'Auto retry disabled. Pending automatic retries were cancelled.', 'warn');
       } else {
         autoRetryAttempt = 0;
-        terminalLog('SYSTEM', 'Auto retry enabled. Server build failures will retry up to ' + AUTO_RETRY_MAX_ATTEMPTS + ' times with backoff.', 'ok');
       }
       updateAutoRetryButton();
       updateBuildControls();
+      try {
+        await persistAutoRetryPreference(autoRetryEnabled);
+        terminalLog('SYSTEM', autoRetryEnabled
+          ? 'Auto retry enabled. Build failures retry immediately up to ' + AUTO_RETRY_MAX_ATTEMPTS + ' times, and each bot task error gets ' + autoRetryStageRetries + ' immediate retry' + (autoRetryStageRetries === 1 ? '' : 's') + '.'
+          : 'Auto retry disabled. Pending automatic retries were cancelled.', autoRetryEnabled ? 'ok' : 'warn');
+      } catch (err) {
+        terminalLog('SYSTEM', 'Auto retry preference changed in this browser, but the server setting could not be saved: ' + err.message, 'warn');
+      }
     });
     if (btnSaveProjectEl) btnSaveProjectEl.addEventListener('click', saveCurrentProject);
 
@@ -6951,10 +6977,14 @@
     const CMD_ALIASES = [
       ['pixel', 'designer'], ['flow', 'uiux'], ['oracle', 'analyst'], ['scribe', 'docs'],
       ['forge', 'dev'], ['sentry', 'tester'], ['deploy', 'video'], ['director', 'boss'], ['shield', 'sec_op'],
+      ['styler', 'styler'], ['style', 'styler'], ['css', 'styler'],
+      ['circuit', 'circuit'], ['javascript', 'circuit'], ['js', 'circuit'],
+      ['prism', 'prism'], ['reel', 'reel'], ['motion', 'reel'], ['animation', 'reel'],
+      ['gitbot', 'gitbot'], ['github', 'gitbot'], ['git', 'gitbot'],
       ['ui/ux', 'uiux'], ['designer', 'designer'], ['design', 'designer'],
       ['security', 'sec_op'], ['secop', 'sec_op'], ['developer', 'dev'], ['devin', 'dev'], ['dev', 'dev'],
       ['tester', 'tester'], ['qa', 'tester'], ['analyst', 'analyst'], ['docs', 'docs'],
-      ['video', 'video'], ['boss', 'boss'], ['manager', 'boss'],
+      ['video', 'reel'], ['package', 'video'], ['release', 'video'], ['boss', 'boss'], ['manager', 'boss'],
       ['ux', 'uiux'], ['ui', 'uiux'], ['sec', 'sec_op'], ['ops', 'sec_op'], ['doc', 'docs']
     ];
 
@@ -7047,6 +7077,11 @@
     }
 
     const PERSONA_LINES = {
+      styler: ['STYLER online — painting in pure CSS 🖌️', 'Give me the skeleton, I will dress it. Visuals are my whole game.', 'CSS specialist here — colors, spacing, motion, all of it ✨'],
+      circuit: ['CIRCUIT online — wiring the interactions ⚙️', 'Logic, state, events — that is my current. Plug me in.', 'JS specialist here — making things actually work when clicked.'],
+      prism: ['PRISM here — hired for beauty 💎', 'Master designer on duty. I elevate, I refine, I polish.', 'You hired the best — watch this artifact become premium ✨'],
+      reel: ['REEL rolling — motion is my medium 🎥', 'ffmpeg warmed up and ready. Rendering cinematic loops.', 'Video bot here — give me a mood and I will make it move.'],
+      gitbot: ['GITBOT online — everything gets versioned 🐙', 'Commits, pushes, repos — your work is safe with me.', 'Version control bot here — nothing ships unbacked-up.'],
       dev: ['FORGE core online — I will generate the implementation ⚡', 'Implementation queue accepted. I am assembling the app architecture.', 'Copy — writing components, state logic, and artifact code now.'],
       designer: ['PIXEL here — shaping the visual language 🎨', 'I will define the product personality, tokens, and interface assets.', 'Visual system request accepted — making it feel real ✨'],
       uiux: ['FLOW online — mapping the user journey 📐', 'I will turn that into screens, states, and interaction contracts.', 'UX blueprint request accepted — flow first, pixels second.'],
@@ -7184,10 +7219,13 @@
         }
         // No name mentioned — route to the best-fit bot by intent
         const INTENT_MAP = [
+          [/polish|beautif|prett|elevat/, 'prism'],
+          [/css|stylesheet|styling/, 'styler'],
+          [/github|push|repo|commit/, 'gitbot'],
           [/design|logo|icon|brand|mockup|wireframe|ui kit/, 'designer'],
           [/test|verify|regression|coverage/, 'tester'],
           [/doc|write|guide|readme|manual/, 'docs'],
-          [/video|trailer|promo|teaser/, 'video'],
+          [/video|trailer|promo|teaser|animat/, 'reel'],
           [/metric|kpi|report|analytics|chart|data/, 'analyst'],
           [/secur|audit|vulnerab|penetration/, 'sec_op'],
           [/bug|fix|code|implement|build|feature|refactor|api|backend|frontend|page|login|deploy|merge|app/, 'dev'],
@@ -7215,6 +7253,15 @@
 
       const target = getWorker(workers[0].id);
       if (!target) return;
+
+      // Edit requests for the live artifact go to the real revision pipeline,
+      // not office simulation — unless clearly a movement/break/smalltalk order.
+      const isSimOrder = /talk|speak|chat|discuss|ask|go|head|walk|visit|grab|meet|take|break|relax|chill|rest|coffee/.test(text) || !!findPlaceInText(text);
+      if (!isSimOrder && looksLikeRevisionRequest(text) && canReviseCurrentProject()) {
+        terminalLog('SYSTEM', 'Routing to the real revision pipeline — the artifact itself will be edited.', 'info');
+        beginServerRevision(raw);
+        return;
+      }
 
       // Talk / chat order — walk over for a face-to-face conversation
       if (/talk|speak|chat|discuss|ask/.test(text) && workers.length > 1) {
