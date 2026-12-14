@@ -362,6 +362,262 @@
     @keyframes popupProgressSheen {
       to { transform: translateX(120%); }
     }
+
+    /* Friendlier build monitor layout */
+    .output-panel {
+      container-type: inline-size;
+    }
+    .output-panel > .output-header {
+      background: linear-gradient(180deg, #151a24, #10151f) !important;
+      border-bottom: 1px solid rgba(100, 116, 139, .38) !important;
+      box-shadow: inset 3px 0 0 rgba(217, 147, 30, .72) !important;
+    }
+    .output-header {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 12px 9px;
+    }
+    .output-heading {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .output-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
+    .output-statuses {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1 1 auto;
+      overflow: hidden;
+    }
+    .output-header #projectNameBadge,
+    .output-header #serverStatusBadge {
+      display: inline-block;
+      min-width: 0;
+      max-width: 190px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      border-radius: 999px !important;
+      font-family: 'Inter', sans-serif;
+      font-size: 10px !important;
+      line-height: 1.25;
+      letter-spacing: 0;
+      text-transform: none;
+      padding: 3px 8px !important;
+      box-shadow: none;
+    }
+    .output-header #projectNameBadge {
+      flex: 0 1 auto;
+    }
+    .output-header #serverStatusBadge {
+      flex: 0 0 auto;
+      max-width: 145px;
+    }
+    .output-heading .output-tabs {
+      flex: 0 0 auto;
+      margin-left: auto;
+    }
+    .output-header button,
+    .output-menu summary {
+      height: 30px;
+      min-width: 0;
+      padding: 0 10px !important;
+      border-radius: 7px !important;
+      font-size: 11px !important;
+      font-weight: 650;
+      letter-spacing: .01em;
+      text-transform: none;
+      box-shadow: none;
+      backdrop-filter: none;
+    }
+    .output-toolbar button::after {
+      display: none;
+    }
+    .output-tabs,
+    .output-action-group {
+      gap: 2px;
+      padding: 2px;
+      border-radius: 8px;
+      border-color: rgba(100, 116, 139, .30);
+      background: rgba(15, 23, 42, .48);
+      box-shadow: none;
+      backdrop-filter: none;
+    }
+    .output-tabs::before,
+    .output-action-group::before {
+      display: none;
+    }
+    .output-tabs:hover,
+    .output-action-group:hover {
+      border-color: rgba(148, 163, 184, .42);
+      box-shadow: none;
+    }
+    .output-tabs .output-tab {
+      min-width: 56px;
+      color: #94a3b8 !important;
+      background: transparent;
+    }
+    .output-tabs .output-tab.text-slate-300 {
+      background: transparent;
+    }
+    .output-tabs .output-tab.text-slate-300:hover:not(:disabled) {
+      color: #e2e8f0 !important;
+      background: rgba(51, 65, 85, .58);
+    }
+    .output-tabs .output-tab.text-amber-300 {
+      color: #fbbf24 !important;
+      background: rgba(120, 72, 16, .46) !important;
+      border-color: rgba(251, 191, 36, .36) !important;
+      box-shadow: none;
+    }
+    .output-toolbar {
+      width: 100%;
+      padding: 0;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      row-gap: 6px;
+    }
+    .output-actions {
+      display: flex;
+      align-items: center;
+      flex: 1 1 auto;
+      flex-wrap: wrap;
+      gap: 8px;
+      min-width: 0;
+    }
+    .output-action-group button {
+      min-width: 0;
+    }
+    #btnDownloadApp,
+    #btnAutoRetryBuild {
+      min-width: 0 !important;
+    }
+    .output-menu {
+      position: relative;
+      flex: 0 0 auto;
+      margin-left: auto;
+    }
+    .output-menu summary {
+      list-style: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      color: #e2e8f0;
+      background: rgba(30, 41, 59, .78);
+      border: 1px solid rgba(100, 116, 139, .42);
+      cursor: pointer;
+      user-select: none;
+      transition: background .15s ease, border-color .15s ease, color .15s ease;
+    }
+    .output-menu summary::-webkit-details-marker {
+      display: none;
+    }
+    .output-menu summary:hover,
+    .output-menu[open] summary {
+      color: #fbbf24;
+      background: rgba(51, 65, 85, .82);
+      border-color: rgba(251, 191, 36, .36);
+    }
+    .output-menu .menu-caret {
+      font-size: 9px;
+      transition: transform .15s ease;
+    }
+    .output-menu[open] .menu-caret {
+      transform: rotate(180deg);
+    }
+    .output-menu-panel {
+      position: absolute;
+      top: calc(100% + 7px);
+      right: 0;
+      z-index: 60;
+      width: 178px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 5px;
+      border: 1px solid rgba(100, 116, 139, .42);
+      border-radius: 10px;
+      background: rgba(15, 23, 42, .97);
+      box-shadow: 0 16px 38px rgba(0, 0, 0, .46), inset 0 1px 0 rgba(255,255,255,.06);
+    }
+    .output-menu-panel button {
+      width: 100%;
+      height: 31px;
+      justify-content: flex-start;
+      padding: 0 9px !important;
+      color: #cbd5e1 !important;
+      background: transparent !important;
+      border: 1px solid transparent !important;
+      border-radius: 6px !important;
+      box-shadow: none;
+    }
+    .output-menu-panel button:hover:not(:disabled) {
+      color: #fff !important;
+      background: rgba(51, 65, 85, .78) !important;
+      border-color: rgba(100, 116, 139, .35) !important;
+      transform: none;
+      filter: none;
+    }
+    .output-menu-panel #btnAutoRetryBuild.bg-emerald-700 {
+      color: #a7f3d0 !important;
+      background: rgba(6, 95, 70, .38) !important;
+      border-color: rgba(16, 185, 129, .34) !important;
+    }
+    .output-menu-panel #btnDeleteProject {
+      color: #fca5a5 !important;
+    }
+    .output-menu-panel #btnDeleteProject:hover:not(:disabled) {
+      background: rgba(127, 29, 29, .58) !important;
+      border-color: rgba(248, 113, 113, .30) !important;
+    }
+    .output-menu-panel button:disabled {
+      opacity: .42;
+    }
+    .output-menu-separator {
+      height: 1px;
+      margin: 4px 3px;
+      background: rgba(100, 116, 139, .30);
+    }
+    @container (max-width: 560px) {
+      .output-heading {
+        flex-wrap: wrap;
+        row-gap: 6px;
+      }
+      .output-heading .output-tabs {
+        order: 3;
+        width: 100%;
+        margin-left: 0;
+      }
+      .output-tabs .output-tab {
+        flex: 1 1 0;
+        min-width: 0;
+      }
+      .output-header #serverStatusBadge {
+        max-width: 112px;
+      }
+    }
+    #liveOutputStream.typing::after {
+      content: '▌';
+      display: inline-block;
+      margin-left: 2px;
+      color: #34d399;
+      animation: liveCursorBlink .72s steps(2, start) infinite;
+    }
+    @keyframes liveCursorBlink {
+      50% { opacity: 0; }
+    }
   </style>
 </head>
 <body class="min-h-screen flex flex-col bg-[#12151f] text-slate-100">
@@ -374,6 +630,10 @@
         <h1 class="pixel-font text-xs sm:text-sm text-amber-300 tracking-wide">AUTOBOTS DEV OFFICE</h1>
         <span id="sprintBadge" class="hidden px-2 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
           Build #1 • Active
+        </span>
+        <span id="officeStatusBadge" title="Office activity status" class="inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-semibold rounded-full bg-slate-700/60 text-slate-300 border border-slate-600/40">
+          <span id="officeStatusDot" class="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+          <span id="officeStatusText">Office Idle</span>
         </span>
       </div>
 
@@ -468,6 +728,9 @@
               <span class="text-slate-500">Location</span>
               <span id="popupLocation" class="text-sky-300"></span>
             </div>
+            <div class="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-1 text-[10px] text-emerald-200">
+              Watching live output in the Build Monitor → <span class="font-bold">Live</span> tab
+            </div>
           </div>
         </div>
       </div>
@@ -485,11 +748,23 @@
             <button id="targetChipClear" title="Clear target" class="ml-1 px-1 rounded hover:bg-amber-500/30 text-amber-300">✕</button>
           </span>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-3 mb-1 text-[10px] text-slate-400 select-none">
+          <span class="text-slate-600 font-semibold uppercase tracking-wider">Hire:</span>
+          <label class="inline-flex items-center gap-1 cursor-pointer hover:text-fuchsia-300" title="PRISM — master designer. Elevates the visual system before implementation and polishes the finished artifact. Costs more model time.">
+            <input type="checkbox" id="hirePrismToggle" class="accent-fuchsia-400" />
+            <span>✨ PRISM <span class="text-slate-600">master designer</span></span>
+          </label>
+          <label class="inline-flex items-center gap-1 cursor-pointer hover:text-pink-300" title="REEL — motion-graphics bot. Renders a looping hero background video with ffmpeg and embeds it. Slow, runs in parallel.">
+            <input type="checkbox" id="hireReelToggle" class="accent-pink-400" />
+            <span>🎬 REEL <span class="text-slate-600">hero video</span></span>
+          </label>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
           <span class="text-sm">🗣️</span>
           <input id="commandInput" type="text" autocomplete="off" spellcheck="false"
             placeholder="Build: 'build a coffee shop site' · Edit: 'make the hero darker' · New project: 'new: build a…' · Bots: 'tester audit this build'"
-            class="flex-1 bg-[#0d111c] border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-400" />
+            class="flex-1 min-w-[190px] bg-[#0d111c] border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-400" />
+          <button id="btnStartProject" type="button" title="Open the guided new-project brief builder" class="btn-pixel whitespace-nowrap px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold border border-emerald-400/40">Start a Project</button>
           <button id="btnCommand" class="btn-pixel px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold border border-amber-400/40">Send</button>
           <button id="btnProjectLock" title="Project lock — when on, everything you type is treated as an edit to the current project; new projects are blocked until you unlock" class="px-2 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-300 text-xs border border-slate-600">🔓</button>
         </div>
@@ -502,39 +777,72 @@
 
       <!-- Generated App Output: terminal, files, and live preview -->
       <div class="output-panel bg-[#0d111c] rounded-lg border border-slate-800 overflow-hidden shadow-inner">
-        <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-slate-800 bg-[#131724]">
-          <div class="flex items-center gap-2">
-            <span class="w-2 h-2 bg-amber-400 animate-pulse shadow-[0_0_8px_rgba(251,191,36,.7)]"></span>
-            <span class="pixel-font text-[9px] text-amber-200 tracking-wide">BUILD MONITOR</span>
-            <span id="projectNameBadge" class="px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[10px] font-semibold">waiting for prompt</span>
-            <span id="serverStatusBadge" class="px-2 py-0.5 rounded-full bg-slate-700/60 text-slate-300 border border-slate-600/40 text-[10px] font-semibold">local mode</span>
-          </div>
-          <div class="output-toolbar flex w-full flex-wrap items-center gap-2 pt-1 text-[11px]">
+        <div class="output-header border-b border-slate-800 bg-[#131724]">
+          <div class="output-heading">
+            <div class="output-title">
+              <span class="w-2 h-2 bg-amber-400 animate-pulse shadow-[0_0_8px_rgba(251,191,36,.7)]"></span>
+              <span class="pixel-font text-[9px] text-amber-200 tracking-wide">BUILD MONITOR</span>
+            </div>
+            <div class="output-statuses">
+              <span id="projectNameBadge" title="Current project" class="px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[10px] font-semibold">waiting for prompt</span>
+              <span id="serverStatusBadge" title="Build backend" class="px-2 py-0.5 rounded-full bg-slate-700/60 text-slate-300 border border-slate-600/40 text-[10px] font-semibold">local mode</span>
+            </div>
             <div class="output-tabs" aria-label="Output views">
               <button class="output-tab px-2.5 py-1 rounded-md bg-slate-700 text-amber-300 font-semibold" data-tab="terminal">Log</button>
+              <button class="output-tab px-2.5 py-1 rounded-md text-slate-300 hover:text-white" data-tab="live">Live</button>
               <button class="output-tab px-2.5 py-1 rounded-md text-slate-300 hover:text-white" data-tab="files">Files</button>
               <button class="output-tab px-2.5 py-1 rounded-md text-slate-300 hover:text-white" data-tab="preview">Preview</button>
               <button class="output-tab px-2.5 py-1 rounded-md text-slate-300 hover:text-white" data-tab="bots">Bots</button>
             </div>
-            <div class="output-actions ml-auto flex flex-wrap items-center gap-1.5">
+          </div>
+          <div class="output-toolbar text-[11px]" aria-label="Build and project controls">
+            <div class="output-actions">
               <div class="output-action-group" aria-label="Build controls">
-                <button id="btnStopBuild" class="px-2.5 py-1 rounded-md bg-rose-800/80 hover:bg-rose-700 text-rose-100 font-semibold border border-rose-500/40 opacity-40 cursor-not-allowed" disabled>Stop</button>
-                <button id="btnRetryBuild" class="px-2.5 py-1 rounded-md bg-amber-800/80 hover:bg-amber-700 text-amber-100 font-semibold border border-amber-500/40 opacity-40 cursor-not-allowed" disabled>Retry</button>
-                <button id="btnAutoRetryBuild" title="Automatically retry failed server builds up to 5 times with backoff" class="px-2.5 py-1 rounded-md bg-slate-700 hover:bg-slate-600 text-white font-semibold border border-slate-500/40">Auto Retry</button>
+                <button id="btnStopBuild" title="Stop the current build" class="px-2.5 py-1 rounded-md bg-rose-800/80 hover:bg-rose-700 text-rose-100 font-semibold border border-rose-500/40 opacity-40 cursor-not-allowed" disabled>Stop</button>
+                <button id="btnRetryBuild" title="Run this project prompt again" class="px-2.5 py-1 rounded-md bg-amber-800/80 hover:bg-amber-700 text-amber-100 font-semibold border border-amber-500/40 opacity-40 cursor-not-allowed" disabled>Retry</button>
               </div>
-              <div class="output-action-divider" aria-hidden="true"></div>
-              <div class="output-action-group" aria-label="Project actions">
-                <button id="btnSaveProject" class="px-2.5 py-1 rounded-md bg-sky-800/80 hover:bg-sky-700 text-sky-100 font-semibold border border-sky-500/40 opacity-40 cursor-not-allowed" disabled>Save</button>
-                <button id="btnSaveFiles" class="px-2.5 py-1 rounded-md bg-violet-800/80 hover:bg-violet-700 text-violet-100 font-semibold border border-violet-500/40 opacity-40 cursor-not-allowed" disabled>Save Files</button>
-                <button id="btnDownloadApp" class="px-2.5 py-1 rounded-md bg-emerald-800/90 hover:bg-emerald-700 text-emerald-100 font-semibold border border-emerald-500/40">Download HTML</button>
+              <div class="output-action-group" aria-label="Export app">
+                <button id="btnDownloadApp" title="Download a standalone HTML app" class="px-2.5 py-1 rounded-md bg-emerald-800/90 hover:bg-emerald-700 text-emerald-100 font-semibold border border-emerald-500/40">Download HTML</button>
               </div>
-              <div class="output-action-group" aria-label="Danger zone">
-                <button id="btnDeleteProject" class="px-2.5 py-1 rounded-md bg-red-950 hover:bg-red-800 text-red-200 font-semibold border border-red-500/40 opacity-40 cursor-not-allowed" disabled>Delete</button>
-              </div>
+              <details class="output-menu">
+                <summary title="More project actions"><span>Project</span><span class="menu-caret" aria-hidden="true">▾</span></summary>
+                <div class="output-menu-panel" role="menu" aria-label="Project actions">
+                  <button id="btnSaveProject" title="Save a project snapshot" class="px-2.5 py-1 rounded-md bg-sky-800/80 hover:bg-sky-700 text-sky-100 font-semibold border border-sky-500/40 opacity-40 cursor-not-allowed" disabled>Save snapshot</button>
+                  <button id="btnSaveFiles" title="Download all generated files as a ZIP" class="px-2.5 py-1 rounded-md bg-violet-800/80 hover:bg-violet-700 text-violet-100 font-semibold border border-violet-500/40 opacity-40 cursor-not-allowed" disabled>Download ZIP</button>
+                  <button id="btnAutoRetryBuild" title="Automatically retry failed server builds up to 5 times with backoff" class="px-2.5 py-1 rounded-md bg-slate-700 hover:bg-slate-600 text-white font-semibold border border-slate-500/40">Auto Retry</button>
+                  <div class="output-menu-separator" aria-hidden="true"></div>
+                  <button id="btnPushGithub" title="Push this project to a private GitHub repository (needs GITHUB_TOKEN in .env)" class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold border border-slate-400/40 opacity-40 cursor-not-allowed" disabled>Push to GitHub</button>
+                  <button id="btnDeployFirebase" title="Deploy this project live to Firebase Hosting (needs FIREBASE_PROJECT_ID + FIREBASE_TOKEN in .env)" class="px-2.5 py-1 rounded-md bg-orange-800 hover:bg-orange-700 text-orange-100 font-semibold border border-orange-500/40 opacity-40 cursor-not-allowed" disabled>Deploy to Firebase</button>
+                  <div class="output-menu-separator" aria-hidden="true"></div>
+                  <button id="btnDeleteProject" title="Delete this project" class="px-2.5 py-1 rounded-md bg-red-950 hover:bg-red-800 text-red-200 font-semibold border border-red-500/40 opacity-40 cursor-not-allowed" disabled>Delete project</button>
+                </div>
+              </details>
             </div>
           </div>
         </div>
         <div id="terminalPane" class="output-pane output-pane-height overflow-y-auto px-3 py-2 font-mono text-[11px] leading-relaxed text-slate-300 bg-[#080c15]"></div>
+        <div id="livePane" class="output-pane hidden output-pane-height bg-[#080c15] flex flex-col min-h-0">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 border-b border-slate-800 bg-[#0d1320]">
+            <div class="flex items-center gap-2 min-w-0">
+              <div id="liveAgentAvatar" class="w-8 h-8 rounded-lg bg-slate-800 border border-slate-600 flex items-center justify-center text-base">🤖</div>
+              <div class="min-w-0">
+                <div id="liveAgentName" class="text-xs font-bold text-white truncate">No bot selected</div>
+                <div id="liveAgentRole" class="text-[10px] text-amber-300 truncate">Click a bot in the office to watch it work</div>
+              </div>
+            </div>
+            <span id="liveAgentStatus" class="px-2 py-0.5 rounded-full bg-slate-700/60 text-slate-300 border border-slate-600/40 text-[9px] font-bold uppercase">idle</span>
+            <div id="liveAgentAction" class="flex-1 min-w-[140px] truncate text-[10px] text-slate-400">Live model output and file edits will appear here.</div>
+          </div>
+          <div class="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-900 bg-[#090e17] text-[9px] uppercase tracking-wider font-bold">
+            <span class="text-slate-500">Live model output</span>
+            <span id="liveOutputMeta" class="text-slate-600 normal-case tracking-normal font-mono">waiting</span>
+          </div>
+          <pre id="liveOutputStream" class="flex-1 min-h-0 overflow-auto px-3 py-2 text-[11px] leading-relaxed text-emerald-100 whitespace-pre-wrap break-words font-mono bg-[#050910]">Click FORGE, PIXEL, FLOW, or any other bot in the office to watch what it is doing. When the real agent backend streams output, the artifact will type here as it is generated; completed files appear here as editable artifacts.</pre>
+          <div class="h-16 shrink-0 border-t border-slate-800 bg-[#0a0f18] px-3 py-1.5 overflow-y-auto">
+            <div class="text-[9px] uppercase tracking-wider text-slate-500 font-bold mb-1">Recent bot activity</div>
+            <div id="liveEventFeed" class="space-y-0.5 text-[10px] text-slate-400">No bot activity yet.</div>
+          </div>
+        </div>
         <div id="filesPane" class="output-pane hidden output-pane-height grid grid-cols-1 md:grid-cols-5 bg-[#080c15]">
           <div class="md:col-span-1 border-r border-slate-800 overflow-y-auto p-2">
             <div class="text-[10px] uppercase tracking-wider text-slate-500 font-bold px-1 pb-2">Project Files</div>
@@ -677,6 +985,93 @@
     </div>
   </div>
 
+  <div id="startProjectModal" class="hidden fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/75 backdrop-blur-[3px] px-4 py-6">
+    <div class="w-[780px] max-w-full max-h-full overflow-hidden border-2 border-emerald-400 bg-[#0b101c] shadow-[0_22px_70px_rgba(0,0,0,.75)] flex flex-col">
+      <div class="px-5 py-4 border-b border-slate-700 bg-[#131724] flex items-start justify-between gap-4">
+        <div>
+          <div class="pixel-font text-[10px] text-emerald-300">START A PROJECT</div>
+          <div class="text-[11px] text-slate-400 mt-2">Answer the basics and the office will turn them into a clear build brief for the bots.</div>
+        </div>
+        <button id="btnCloseStartProject" type="button" title="Close" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-sm border border-slate-600">✕</button>
+      </div>
+      <form id="startProjectForm" class="min-h-0 overflow-y-auto px-5 py-4 space-y-4 text-[12px]">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <label class="block space-y-1.5">
+            <span class="font-bold text-slate-200">What app will you make?</span>
+            <select id="projectTypeInput" required class="w-full bg-[#090d14] border border-slate-700 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-emerald-400">
+              <option value="web app">Web app</option>
+              <option value="mobile app">Mobile app</option>
+              <option value="website">Website</option>
+              <option value="game">Game</option>
+              <option value="desktop tool">Desktop tool</option>
+              <option value="other software product">Other</option>
+            </select>
+          </label>
+          <label class="block space-y-1.5">
+            <span class="font-bold text-slate-200">Project name</span>
+            <input id="projectBriefName" type="text" required maxlength="90" placeholder="Example: MealMate" class="w-full bg-[#090d14] border border-slate-700 rounded-lg px-3 py-2 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-emerald-400" />
+          </label>
+        </div>
+
+        <label class="block space-y-1.5">
+          <span class="font-bold text-slate-200">What does it do?</span>
+          <textarea id="projectBriefPurpose" required rows="3" maxlength="1200" placeholder="Describe the main purpose in plain language. Example: helps busy people plan meals, save recipes, and generate grocery lists." class="w-full bg-[#090d14] border border-slate-700 rounded-lg px-3 py-2 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-emerald-400 resize-y"></textarea>
+        </label>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <label class="block space-y-1.5">
+            <span class="font-bold text-slate-200">Who is it for?</span>
+            <input id="projectBriefAudience" type="text" maxlength="240" placeholder="Example: students, small business owners, parents" class="w-full bg-[#090d14] border border-slate-700 rounded-lg px-3 py-2 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-emerald-400" />
+          </label>
+          <label class="block space-y-1.5">
+            <span class="font-bold text-slate-200">Screens, pages, or sections</span>
+            <input id="projectBriefScreens" type="text" maxlength="420" placeholder="Example: home, dashboard, profile, settings" class="w-full bg-[#090d14] border border-slate-700 rounded-lg px-3 py-2 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-emerald-400" />
+          </label>
+        </div>
+
+        <label class="block space-y-1.5">
+          <span class="font-bold text-slate-200">Core features</span>
+          <textarea id="projectBriefFeatures" rows="3" maxlength="1200" placeholder="List the important features. Example: user accounts, search, favorites, notifications, drag-and-drop planner." class="w-full bg-[#090d14] border border-slate-700 rounded-lg px-3 py-2 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-emerald-400 resize-y"></textarea>
+        </label>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <label class="block space-y-1.5">
+            <span class="font-bold text-slate-200">Style or vibe</span>
+            <input id="projectBriefStyle" type="text" maxlength="260" placeholder="Example: playful, luxury, futuristic, minimal" class="w-full bg-[#090d14] border border-slate-700 rounded-lg px-3 py-2 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-emerald-400" />
+          </label>
+          <label class="block space-y-1.5">
+            <span class="font-bold text-slate-200">Colors or brand direction</span>
+            <input id="projectBriefColors" type="text" maxlength="260" placeholder="Example: dark green and cream, bold orange accents" class="w-full bg-[#090d14] border border-slate-700 rounded-lg px-3 py-2 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-emerald-400" />
+          </label>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <label class="block space-y-1.5">
+            <span class="font-bold text-slate-200">Data, accounts, or integrations</span>
+            <textarea id="projectBriefData" rows="2" maxlength="800" placeholder="Example: save locally, use demo data, connect calendar, include login screen." class="w-full bg-[#090d14] border border-slate-700 rounded-lg px-3 py-2 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-emerald-400 resize-y"></textarea>
+          </label>
+          <label class="block space-y-1.5">
+            <span class="font-bold text-slate-200">Anything to avoid?</span>
+            <textarea id="projectBriefAvoid" rows="2" maxlength="800" placeholder="Example: no generic template look, no clutter, no external sign-in requirement." class="w-full bg-[#090d14] border border-slate-700 rounded-lg px-3 py-2 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-emerald-400 resize-y"></textarea>
+          </label>
+        </div>
+
+        <label class="block space-y-1.5">
+          <span class="font-bold text-slate-200">Extra details</span>
+          <textarea id="projectBriefNotes" rows="2" maxlength="1000" placeholder="Anything else the bots should know before building." class="w-full bg-[#090d14] border border-slate-700 rounded-lg px-3 py-2 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-emerald-400 resize-y"></textarea>
+        </label>
+
+        <div class="flex flex-col sm:flex-row sm:items-center gap-3 pt-2 border-t border-slate-800">
+          <p class="flex-1 text-[11px] leading-relaxed text-slate-500">The office will convert this into a structured new-project prompt. Required fields are type, name, and what it does.</p>
+          <div class="flex items-center gap-2">
+            <button id="btnCancelStartProject" type="button" class="btn-pixel px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold border border-slate-500/60">Cancel</button>
+            <button type="submit" class="btn-pixel px-4 py-2 bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold border border-emerald-400/50">Send Project Brief</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <script>
     /**
      * AUTOBOTS DEV OFFICE — PROMPT-DRIVEN BOT WORKFLOW
@@ -724,6 +1119,9 @@
     const releaseCountEl = document.getElementById('releaseCount');
     const bugCountEl = document.getElementById('bugCount');
     const sprintBadgeEl = document.getElementById('sprintBadge');
+    const officeStatusBadgeEl = document.getElementById('officeStatusBadge');
+    const officeStatusDotEl = document.getElementById('officeStatusDot');
+    const officeStatusTextEl = document.getElementById('officeStatusText');
     const activityLogEl = document.getElementById('activityLog');
 
     // Room definitions matching the exact layout & colors of the floor plan
@@ -2318,6 +2716,15 @@
     // GENERATED APP OUTPUT SYSTEM — terminal, project files, live preview
     // =========================================================================
     const terminalPaneEl = document.getElementById('terminalPane');
+    const livePaneEl = document.getElementById('livePane');
+    const liveAgentAvatarEl = document.getElementById('liveAgentAvatar');
+    const liveAgentNameEl = document.getElementById('liveAgentName');
+    const liveAgentRoleEl = document.getElementById('liveAgentRole');
+    const liveAgentStatusEl = document.getElementById('liveAgentStatus');
+    const liveAgentActionEl = document.getElementById('liveAgentAction');
+    const liveOutputMetaEl = document.getElementById('liveOutputMeta');
+    const liveOutputStreamEl = document.getElementById('liveOutputStream');
+    const liveEventFeedEl = document.getElementById('liveEventFeed');
     const filesPaneEl = document.getElementById('filesPane');
     const previewPaneEl = document.getElementById('previewPane');
     const previewFrameEl = document.getElementById('previewFrame');
@@ -2353,6 +2760,184 @@
       buildNumber: 0,
       degradedWarningShown: false
     };
+
+    const agentActivityHistory = {};
+    const AGENT_ARTIFACTS = {
+      DIRECTOR: ['SPEC.md'],
+      ORACLE: ['REQUIREMENTS.md'],
+      FLOW: ['UX.md'],
+      PIXEL: ['DESIGN.md'],
+      FORGE: ['app/index.html'],
+      SENTRY: ['TEST_REPORT.md'],
+      SHIELD: ['SECURITY_REVIEW.md'],
+      SCRIBE: ['README.md', 'RELEASE_NOTES.md'],
+      DEPLOY: ['app/index.html', 'README.md']
+    };
+    let liveViewWorkerId = null;
+    let liveViewAgent = null;
+    let latestServerLive = {};
+    let liveStreamSupported = false;
+    let liveOutputTarget = '';
+    let liveOutputVisible = '';
+    let liveOutputTimer = null;
+    let liveOutputPinned = true;
+
+    function rememberAgentActivity(agent, message, kind = 'info') {
+      if (!agent || agent === 'SYSTEM' || agent === 'YOU' || !message) return;
+      const key = String(agent).toUpperCase();
+      if (!agentActivityHistory[key]) agentActivityHistory[key] = [];
+      agentActivityHistory[key].push({
+        at: new Date().toTimeString().slice(0, 8),
+        message: String(message),
+        kind
+      });
+      if (agentActivityHistory[key].length > 40) agentActivityHistory[key].splice(0, agentActivityHistory[key].length - 40);
+      if (key === liveViewAgent) renderLiveEventFeed();
+    }
+
+    function formatLiveBytes(bytes) {
+      const value = Number(bytes || 0);
+      if (value >= 1024) return (value / 1024).toFixed(1) + ' KB';
+      return value + ' B';
+    }
+
+    function liveArtifactForAgent(agent) {
+      const candidates = AGENT_ARTIFACTS[agent] || [];
+      return candidates.find(path => outputState.files && outputState.files[path]) || null;
+    }
+
+    function pumpLiveOutput() {
+      if (!liveOutputStreamEl) return;
+      if (liveOutputVisible.length >= liveOutputTarget.length) {
+        liveOutputStreamEl.textContent = liveOutputVisible;
+        if (liveOutputPinned) liveOutputStreamEl.scrollTop = liveOutputStreamEl.scrollHeight;
+        const live = liveViewAgent ? latestServerLive[liveViewAgent] : null;
+        liveOutputStreamEl.classList.toggle('typing', !!(live && !live.done));
+        liveOutputTimer = null;
+        return;
+      }
+      const remaining = liveOutputTarget.length - liveOutputVisible.length;
+      const step = Math.max(12, Math.min(280, Math.ceil(remaining / 70)));
+      liveOutputVisible = liveOutputTarget.slice(0, liveOutputVisible.length + step);
+      liveOutputStreamEl.textContent = liveOutputVisible;
+      if (liveOutputPinned) liveOutputStreamEl.scrollTop = liveOutputStreamEl.scrollHeight;
+      liveOutputStreamEl.classList.add('typing');
+      liveOutputTimer = setTimeout(pumpLiveOutput, 24);
+    }
+
+    function setLiveOutputTarget(text) {
+      const next = String(text || '');
+      if (next === liveOutputTarget) return;
+      const extendsPrevious = next.startsWith(liveOutputTarget);
+      liveOutputTarget = next;
+      if (!extendsPrevious) {
+        liveOutputVisible = '';
+        liveOutputPinned = true;
+        if (liveOutputTimer) {
+          clearTimeout(liveOutputTimer);
+          liveOutputTimer = null;
+        }
+      }
+      if (!liveOutputTimer) pumpLiveOutput();
+    }
+
+    function renderLiveOutput() {
+      if (!liveOutputStreamEl) return;
+      if (!liveViewAgent) {
+        liveOutputTarget = '';
+        liveOutputVisible = '';
+        if (liveOutputTimer) {
+          clearTimeout(liveOutputTimer);
+          liveOutputTimer = null;
+        }
+        liveOutputStreamEl.classList.remove('typing');
+        liveOutputStreamEl.textContent = 'Click FORGE, PIXEL, FLOW, or any other bot in the office to watch what it is doing. When the real agent backend streams output, the artifact will type here as it is generated; completed files appear here as editable artifacts.';
+        if (liveOutputMetaEl) liveOutputMetaEl.textContent = 'waiting';
+        return;
+      }
+
+      const live = latestServerLive[liveViewAgent];
+      const artifactPath = liveArtifactForAgent(liveViewAgent);
+      let text = '';
+      let meta = 'no stream yet';
+      if (!liveStreamSupported && !artifactPath) {
+        text = liveViewAgent + ' is working, but this running server does not expose token-by-token output yet.\n\nRestart the local server to enable the real-time typing stream here. Until then, recent bot activity is shown below and generated files will appear here when saved.';
+        meta = 'restart required for live stream';
+      } else if (live && live.text) {
+        text = (live.truncated ? '… earlier output truncated — showing the live tail …\n\n' : '') + live.text;
+        meta = (live.action || 'artifact') + ' · ' + formatLiveBytes(live.bytes || live.text.length) + (live.done ? ' · complete' : ' · streaming');
+      } else if (live && !live.done && live.action) {
+        text = 'Waiting for ' + liveViewAgent + ' model output…\n\nCurrent action: ' + live.action + '\nThe live stream will appear here as soon as the agent starts writing.';
+        meta = live.action + ' · waiting for stream';
+      } else if (artifactPath) {
+        text = String(outputState.files[artifactPath] || '');
+        meta = artifactPath + ' · saved artifact';
+      } else if (live && live.action) {
+        text = 'Waiting for ' + liveViewAgent + ' model output…\n\nCurrent action: ' + live.action + '\nThe live stream will appear here as soon as the agent starts writing.';
+        meta = live.action + ' · waiting for stream';
+      } else {
+        text = 'Waiting for ' + liveViewAgent + ' to start a task. Recent activity is listed below; generated artifacts will appear here when available.';
+        meta = 'idle';
+      }
+      if (liveOutputMetaEl) liveOutputMetaEl.textContent = meta;
+      setLiveOutputTarget(text);
+    }
+
+    function renderLiveEventFeed() {
+      if (!liveEventFeedEl) return;
+      if (!liveViewAgent) {
+        liveEventFeedEl.textContent = 'No bot activity yet.';
+        return;
+      }
+      const entries = (agentActivityHistory[liveViewAgent] || []).slice(-5).reverse();
+      if (!entries.length) {
+        liveEventFeedEl.textContent = 'No recent events for ' + liveViewAgent + ' yet.';
+        return;
+      }
+      const colors = { ok: 'text-emerald-300', warn: 'text-amber-300', err: 'text-rose-300', cmd: 'text-sky-300', bot: 'text-indigo-300', info: 'text-slate-300' };
+      liveEventFeedEl.innerHTML = entries.map(entry =>
+        '<div class="flex items-start gap-1.5"><span class="shrink-0 text-slate-600 font-mono">' + escapeOutputHtml(entry.at) + '</span><span class="' + (colors[entry.kind] || colors.info) + '">' + escapeOutputHtml(entry.message) + '</span></div>'
+      ).join('');
+    }
+
+    function renderLiveAgentPanel() {
+      if (!livePaneEl) return;
+      if (!liveViewWorkerId) {
+        renderLiveOutput();
+        renderLiveEventFeed();
+        return;
+      }
+      const worker = getWorker(liveViewWorkerId);
+      if (!worker) return;
+      liveViewAgent = worker.name;
+      if (liveAgentAvatarEl) liveAgentAvatarEl.textContent = worker.avatar || '🤖';
+      if (liveAgentNameEl) liveAgentNameEl.textContent = worker.name + ' · ' + (worker.role || 'Sub-Bot');
+      if (liveAgentRoleEl) liveAgentRoleEl.textContent = worker.dept || 'Autobots office';
+      if (liveAgentStatusEl) {
+        const active = !!(worker.work && worker.work.key === 'server');
+        liveAgentStatusEl.textContent = active ? 'live' : (worker.status || 'idle');
+        liveAgentStatusEl.className = 'px-2 py-0.5 rounded-full border text-[9px] font-bold uppercase ' + (active
+          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+          : 'bg-slate-700/60 text-slate-300 border-slate-600/40');
+      }
+      if (liveAgentActionEl) liveAgentActionEl.textContent = worker.work ? worker.activityText : (worker.activityText || worker.task || 'Standing by');
+      renderLiveOutput();
+      renderLiveEventFeed();
+    }
+
+    function watchWorkerLive(worker) {
+      if (!worker) return;
+      liveViewWorkerId = worker.id;
+      liveViewAgent = worker.name;
+      liveOutputTarget = '';
+      liveOutputVisible = '';
+      if (liveOutputTimer) {
+        clearTimeout(liveOutputTimer);
+        liveOutputTimer = null;
+      }
+      renderLiveAgentPanel();
+      setOutputTab('live');
+    }
 
     function escapeOutputHtml(value) {
       return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -2411,6 +2996,54 @@
       return true;
     }
 
+    function updateOfficeStatus() {
+      if (!officeStatusBadgeEl || !officeStatusDotEl || !officeStatusTextEl) return;
+      const serverWorking = !!activeServerProjectId;
+      const localWorking = !!buildActive;
+      const handoffBusy = Array.isArray(handoffs) && handoffs.length > 0;
+      const botBusy = WORKERS.some(w => !!(w.work || (w.outbox && w.outbox.length) || (w.customQueue && w.customQueue.length)));
+      const retryPending = !!autoRetryTimer;
+      const queuedRevisions = Array.isArray(revisionQueue) ? revisionQueue.length : 0;
+
+      let label = 'Office Idle';
+      let detail = 'No build, revision, or bot task is currently active.';
+      let badgeTone = 'bg-slate-700/60 text-slate-300 border-slate-600/40';
+      let dotTone = 'bg-slate-400';
+
+      if (serverWorking) {
+        label = 'Office Working';
+        detail = 'A server build or revision is currently running.';
+        badgeTone = 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+        dotTone = 'bg-emerald-400 animate-pulse';
+      } else if (localWorking) {
+        label = 'Office Working';
+        detail = 'A local in-browser build is currently running.';
+        badgeTone = 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+        dotTone = 'bg-emerald-400 animate-pulse';
+      } else if (botBusy || handoffBusy) {
+        label = 'Office Working';
+        detail = 'One or more bots are processing or handing off work.';
+        badgeTone = 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+        dotTone = 'bg-emerald-400 animate-pulse';
+      } else if (retryPending) {
+        label = 'Retry Pending';
+        detail = 'The office is waiting to retry a failed server build.';
+        badgeTone = 'bg-amber-500/20 text-amber-300 border-amber-500/40';
+        dotTone = 'bg-amber-400 animate-pulse';
+      } else if (queuedRevisions) {
+        label = 'Work Queued';
+        detail = queuedRevisions + ' revision(s) are queued for the office.';
+        badgeTone = 'bg-amber-500/20 text-amber-300 border-amber-500/40';
+        dotTone = 'bg-amber-400';
+      }
+
+      officeStatusTextEl.textContent = label;
+      officeStatusBadgeEl.className = 'inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-semibold rounded-full border ' + badgeTone;
+      officeStatusDotEl.className = 'w-1.5 h-1.5 rounded-full ' + dotTone;
+      const stage = stageLabelEl && stageLabelEl.textContent ? ' Current stage: ' + stageLabelEl.textContent : '';
+      officeStatusBadgeEl.title = detail + stage;
+    }
+
     function updateBuildControls() {
       const hasOutput = !!(outputState.project && (Object.keys(outputState.files || {}).length || outputState.generatedApp));
       const localBuildActive = !!(outputState.project && buildActive);
@@ -2420,11 +3053,15 @@
       setControlEnabled(btnSaveProjectEl, hasOutput || !!currentServerProjectId);
       setControlEnabled(btnSaveFilesEl, hasOutput || !!currentServerProjectId);
       setControlEnabled(btnDeleteProjectEl, (hasOutput || !!currentServerProjectId) && !buildInProgress);
+      setControlEnabled(document.getElementById('btnPushGithub'), !!currentServerProjectId && !buildInProgress);
+      setControlEnabled(document.getElementById('btnDeployFirebase'), !!currentServerProjectId && !buildInProgress);
+      updateOfficeStatus();
     }
 
     updateAutoRetryButton();
 
     function terminalLog(agent, message, kind = 'info') {
+      rememberAgentActivity(agent, message, kind);
       if (!terminalPaneEl) return;
       const colors = {
         info: 'text-slate-300', ok: 'text-emerald-300', warn: 'text-amber-300',
@@ -2652,7 +3289,7 @@
 
 
     function setOutputTab(tab) {
-      const panes = { terminal: terminalPaneEl, files: filesPaneEl, preview: previewPaneEl, bots: document.getElementById('botsPane') };
+      const panes = { terminal: terminalPaneEl, live: livePaneEl, files: filesPaneEl, preview: previewPaneEl, bots: document.getElementById('botsPane') };
       if (tab === 'bots') loadBotsPanel();
       Object.entries(panes).forEach(([key, el]) => {
         if (!el) return;
@@ -2665,6 +3302,9 @@
         btn.classList.toggle('font-semibold', active);
         btn.classList.toggle('text-slate-300', !active);
       });
+      if (tab === 'live') {
+        renderLiveAgentPanel();
+      }
       if (tab === 'preview') {
         requestAnimationFrame(() => updatePreviewScale());
       }
@@ -2673,6 +3313,25 @@
     document.querySelectorAll('.output-tab').forEach(btn => {
       btn.addEventListener('click', () => setOutputTab(btn.dataset.tab));
     });
+
+    if (liveOutputStreamEl) {
+      liveOutputStreamEl.addEventListener('scroll', () => {
+        liveOutputPinned = liveOutputStreamEl.scrollTop + liveOutputStreamEl.clientHeight >= liveOutputStreamEl.scrollHeight - 50;
+      });
+    }
+
+    const projectActionsMenu = document.querySelector('.output-menu');
+    if (projectActionsMenu) {
+      projectActionsMenu.addEventListener('click', (e) => {
+        if (e.target.closest('.output-menu-panel button')) projectActionsMenu.open = false;
+      });
+      document.addEventListener('click', (e) => {
+        if (projectActionsMenu.open && !projectActionsMenu.contains(e.target)) projectActionsMenu.open = false;
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') projectActionsMenu.open = false;
+      });
+    }
 
     document.getElementById('btnCloseFinished').addEventListener('click', hideProjectFinishedPopup);
     document.getElementById('btnFinishedRun').addEventListener('click', () => {
@@ -2732,6 +3391,7 @@
         fileListEl.innerHTML = '<div class="text-[11px] text-slate-500 px-1">No files yet.</div>';
         fileCodeEl.textContent = 'Generated source files will appear here.';
         updateBuildControls();
+        if (liveViewAgent) renderLiveAgentPanel();
         return;
       }
       paths.forEach(path => {
@@ -2748,6 +3408,7 @@
       });
       fileCodeEl.textContent = outputState.files[outputState.activeFile] || outputState.files[paths[0]] || '';
       updateBuildControls();
+      if (liveViewAgent) renderLiveAgentPanel();
     }
 
     function setPreviewAddress(url, label) {
@@ -2836,8 +3497,10 @@
       else if (/landing|portfolio|website|site|startup|marketing/.test(lower)) type = 'landing-page';
       else if (/blog|journal|notes|cms|docs/.test(lower)) type = 'content-app';
 
-      const named = prompt.match(/(?:called|named)\s+([a-z0-9][a-z0-9 \-]{1,42})/i);
-      let base = named ? named[1] : null;
+      const labeledName = prompt.match(/(?:^|\n)\s*-?\s*project name\s*:\s*([^\r\n]+)/i);
+      const named = prompt.match(/(?:called|named)\s+["']?([a-z0-9][a-z0-9 \-]{1,42})["']?(?=[\s.,!?]*(?:\n|$))/i);
+      let base = labeledName ? labeledName[1] : (named ? named[1] : null);
+      if (base) base = base.replace(/^["'`“”]+|["'`“”]+$/g, '').replace(/[.!?]+$/g, '').trim();
       if (!base) {
         base = prompt
           .replace(/^(please\s+)?(build|create|make|develop|generate|implement|code)\s+(me\s+)?(a|an|the)?\s*/i, '')
@@ -3225,6 +3888,23 @@
       DIRECTOR: 'boss', ORACLE: 'analyst', PIXEL: 'designer', FLOW: 'uiux',
       FORGE: 'dev', SENTRY: 'tester', SHIELD: 'sec_op', SCRIBE: 'docs', DEPLOY: 'video'
     };
+    const serverAgentLiveActivity = {};
+
+    function rememberServerAgentEvent(event) {
+      if (!event || !event.agent || !event.message) return;
+      let message = event.message;
+      const started = message.match(/^Started:\s*(.+?)(?:\s*\[[^\]]*\])?$/);
+      if (started) {
+        const existing = serverAgentLiveActivity[event.agent];
+        if (existing && !existing.startsWith('Completed:')) return;
+        message = 'Working on ' + started[1];
+      }
+      serverAgentLiveActivity[event.agent] = message;
+    }
+
+    function clearServerAgentLiveActivity() {
+      Object.keys(serverAgentLiveActivity).forEach(agent => delete serverAgentLiveActivity[agent]);
+    }
 
     async function detectAutobotsServer() {
       try {
@@ -3252,20 +3932,22 @@
       });
     }
 
-    function setServerOfficeWork(agent, message) {
+    function setServerOfficeWork(agent, message, detailMessage = '') {
       const workerId = SERVER_AGENT_MAP[agent];
       clearServerOfficeWork(workerId);
       if (!workerId) return;
       const worker = getWorker(workerId);
       if (!worker) return;
-      const label = message || 'Coordinating with the real agent backend';
-      const serverKey = agent + '::' + label;
+      const stageLabel = message || 'Coordinating with the real agent backend';
+      const label = detailMessage || stageLabel;
+      const serverKey = agent + '::' + stageLabel;
       const existing = worker.work;
       const continuingTask = existing && existing.key === 'server' && existing.serverKey === serverKey;
       worker.work = {
         key: 'server',
         serverKey,
         agent,
+        stageLabel,
         label,
         type: 'code',
         duration: 999999,
@@ -3289,6 +3971,9 @@
     }
 
     function resetOutputForPrompt(prompt, modeLabel) {
+      clearServerAgentLiveActivity();
+      latestServerLive = {};
+      Object.keys(agentActivityHistory).forEach(agent => delete agentActivityHistory[agent]);
       activeServerProjectId = null;
       currentServerProjectId = null;
       const inferred = inferProject(prompt);
@@ -3330,6 +4015,7 @@
 
         const events = project.events || [];
         events.slice(seenEvents).forEach(event => {
+          rememberServerAgentEvent(event);
           terminalLog(event.agent || 'SYSTEM', event.message || '', event.kind || 'info');
         });
         seenEvents = events.length;
@@ -3353,10 +4039,13 @@
           projectNameBadgeEl.className = 'px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-semibold';
         }
         outputState.files = project.files || {};
+        latestServerLive = project.live && typeof project.live === 'object' ? project.live : {};
+        liveStreamSupported = Object.prototype.hasOwnProperty.call(project, 'live');
         if (!outputState.activeFile || !outputState.files[outputState.activeFile]) {
           outputState.activeFile = outputState.files['app/index.html'] ? 'app/index.html' : 'SPEC.md';
         }
         renderProjectFiles();
+        renderLiveAgentPanel();
 
         const html = outputState.files['app/index.html'] || '';
         if (html && html !== outputState.generatedApp) {
@@ -3370,7 +4059,7 @@
 
         if (project.stageLabel) stageLabelEl.textContent = project.stageLabel;
         if (project.activeAgent) {
-          setServerOfficeWork(project.activeAgent, project.stageLabel || 'Working with the agent backend');
+          setServerOfficeWork(project.activeAgent, project.stageLabel || 'Working with the agent backend', serverAgentLiveActivity[project.activeAgent] || '');
         } else {
           clearServerOfficeWork();
         }
@@ -3440,6 +4129,8 @@
           degradedReasons: Array.isArray(project.degradedReasons) ? project.degradedReasons : []
         };
         outputState.files = project.files || {};
+        latestServerLive = project.live && typeof project.live === 'object' ? project.live : {};
+        liveStreamSupported = Object.prototype.hasOwnProperty.call(project, 'live');
         outputState.activeFile = outputState.files['app/index.html'] ? 'app/index.html' : (outputState.files['SPEC.md'] ? 'SPEC.md' : Object.keys(outputState.files)[0] || null);
         outputState.generatedApp = outputState.files['app/index.html'] || '';
         currentServerProjectId = project.id;
@@ -3457,12 +4148,15 @@
         refreshPreview();
         terminalLog('SYSTEM', 'Restored saved project ' + project.id + ' (' + project.status + ') from the Autobots server.', 'ok');
         const events = project.events || [];
-        events.forEach(event => terminalLog(event.agent || 'SYSTEM', event.message || '', event.kind || 'info'));
+        events.forEach(event => {
+          rememberServerAgentEvent(event);
+          terminalLog(event.agent || 'SYSTEM', event.message || '', event.kind || 'info');
+        });
         if (project.stageLabel) stageLabelEl.textContent = project.stageLabel;
         if (project.status === 'running' || project.status === 'stopping') {
           activeServerProjectId = project.id;
           const token = ++serverBuildToken;
-          if (project.activeAgent) setServerOfficeWork(project.activeAgent, project.stageLabel || 'Resuming server build monitoring');
+          if (project.activeAgent) setServerOfficeWork(project.activeAgent, project.stageLabel || 'Resuming server build monitoring', serverAgentLiveActivity[project.activeAgent] || '');
           pollServerProject(project.id, token, events.length);
           setOutputTab('terminal');
         } else {
@@ -3477,6 +4171,24 @@
       }
     }
 
+    function hireSpecialists() {
+      const prism = document.getElementById('hirePrismToggle');
+      const reel = document.getElementById('hireReelToggle');
+      return { hirePrism: !!(prism && prism.checked), hireReel: !!(reel && reel.checked) };
+    }
+
+    function initHireToggles() {
+      for (const [id, key] of [['hirePrismToggle', 'hirePrism'], ['hireReelToggle', 'hireReel']]) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        try { el.checked = localStorage.getItem('autobots.' + key) === '1'; } catch (_) {}
+        el.addEventListener('change', () => {
+          try { localStorage.setItem('autobots.' + key, el.checked ? '1' : '0'); } catch (_) {}
+        });
+      }
+    }
+    initHireToggles();
+
     async function beginServerProjectBuild(prompt, serverInfo) {
       const token = ++serverBuildToken;
       resetOutputForPrompt(prompt, 'Connected to the real Autobots agent server (' + serverInfo.provider + ' / ' + serverInfo.model + ').');
@@ -3487,7 +4199,7 @@
       const response = await fetch('/api/build', {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-autobots-client': 'office-terminal' },
-        body: JSON.stringify({ prompt })
+        body: JSON.stringify({ prompt, ...hireSpecialists() })
       });
       if (!response.ok) throw new Error('backend build request failed with HTTP ' + response.status);
       const data = await response.json();
@@ -3627,7 +4339,7 @@
       setServerOfficeWork('DIRECTOR', 'Interpreting your revision request with project memory');
       setOutputTab('terminal');
       try {
-        const revisionPayload = { feedback };
+        const revisionPayload = { feedback, hirePrism: hireSpecialists().hirePrism };
         if (pendingElementTarget) revisionPayload.target = pendingElementTarget;
         const response = await fetch('/api/project/' + encodeURIComponent(projectId) + '/revise', {
           method: 'POST',
@@ -3965,6 +4677,30 @@
       updateBuildControls();
     });
     if (btnSaveProjectEl) btnSaveProjectEl.addEventListener('click', saveCurrentProject);
+
+    async function publishProject(endpoint, label) {
+      if (!currentServerProjectId) {
+        terminalLog('SYSTEM', 'No server project is selected — run a build first.', 'warn');
+        return;
+      }
+      terminalLog('SYSTEM', label + ' requested…', 'info');
+      try {
+        const response = await fetch('/api/project/' + encodeURIComponent(currentServerProjectId) + endpoint, {
+          method: 'POST',
+          headers: { 'x-autobots-client': 'office-terminal' }
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status));
+        if (data.repoUrl) terminalLog('GITBOT', 'Repository live: ' + data.repoUrl, 'ok');
+        if (data.deployUrl) terminalLog('DEPLOY', 'Live deployment: ' + data.deployUrl, 'ok');
+      } catch (err) {
+        terminalLog('SYSTEM', label + ' failed: ' + err.message, 'err');
+      }
+    }
+    const btnPushGithubEl = document.getElementById('btnPushGithub');
+    const btnDeployFirebaseEl = document.getElementById('btnDeployFirebase');
+    if (btnPushGithubEl) btnPushGithubEl.addEventListener('click', () => publishProject('/push', 'GitHub push'));
+    if (btnDeployFirebaseEl) btnDeployFirebaseEl.addEventListener('click', () => publishProject('/deploy', 'Firebase deploy'));
     if (btnSaveFilesEl) btnSaveFilesEl.addEventListener('click', downloadProjectFiles);
     if (btnDeleteProjectEl) btnDeleteProjectEl.addEventListener('click', deleteCurrentProject);
 
@@ -4334,7 +5070,7 @@
       const pct = w.work.elapsed / w.work.duration;
 
       // FORGE narrated implementation phases
-      if (w.id === 'dev') {
+      if (w.id === 'dev' && (w.work.key === 'build' || w.work.key === 'hotfix' || w.work.key === 'probeFix')) {
         const phases = (w.work.key === 'build') ? DEVIN_PHASES : DEVIN_FIX_PHASES;
         for (let p = phases.length - 1; p >= 0; p--) {
           if (pct >= phases[p][0]) {
@@ -4899,8 +5635,8 @@
       if (selected) {
         document.getElementById('inspectorStatusBadge').textContent = selected.status;
         document.getElementById('inspectorTask').textContent = selected.work ? selected.activityText : (selected.activityText || selected.task);
-        const pct = selected.work ? Math.min(100, (selected.work.elapsed / selected.work.duration) * 100) : 0;
-        document.getElementById('inspectorProgress').style.width = pct + '%';
+        const progress = popupWorkProgress(selected);
+        document.getElementById('inspectorProgress').style.width = (progress ? progress.pct : 0) + '%';
       }
     }
 
@@ -5915,7 +6651,7 @@
     }
 
     function estimateServerTaskSeconds(work) {
-      const label = String(work.label || '').toLowerCase();
+      const label = String(work.stageLabel || work.label || '').toLowerCase();
       if (label.includes('application generation') || label.includes('artifact revision') || label.includes('generating the application') || label.includes('editing the application')) return 240;
       if (label.includes('broken image repair') || label.includes('repair loop')) return 190;
       if (label.includes('requirements analysis') || label.includes('acceptance criteria')) return 115;
@@ -6033,7 +6769,8 @@
       if (clickedWorker) {
         selectWorker(clickedWorker);
         showWorkerPopup(clickedWorker);
-        clickedWorker.bubble = `Hi! I'm ${clickedWorker.name}`;
+        watchWorkerLive(clickedWorker);
+        clickedWorker.bubble = `Watch me work — live view opened`;
         clickedWorker.bubbleTimer = 2.5;
         return;
       }
@@ -6451,6 +7188,86 @@
       runCommand(v);
     }
     document.getElementById('btnCommand').addEventListener('click', submitCommand);
+
+    const startProjectModal = document.getElementById('startProjectModal');
+    const startProjectForm = document.getElementById('startProjectForm');
+    const btnStartProject = document.getElementById('btnStartProject');
+    const btnCloseStartProject = document.getElementById('btnCloseStartProject');
+    const btnCancelStartProject = document.getElementById('btnCancelStartProject');
+
+    function projectBriefValue(id) {
+      const el = document.getElementById(id);
+      return el ? String(el.value || '').trim() : '';
+    }
+
+    function openStartProjectModal() {
+      if (!startProjectModal) return;
+      startProjectModal.classList.remove('hidden');
+      setTimeout(() => {
+        const firstInput = document.getElementById('projectTypeInput');
+        if (firstInput) firstInput.focus();
+      }, 30);
+    }
+
+    function closeStartProjectModal() {
+      if (startProjectModal) startProjectModal.classList.add('hidden');
+    }
+
+    function composeProjectBriefPrompt() {
+      const type = projectBriefValue('projectTypeInput') || 'web app';
+      const name = projectBriefValue('projectBriefName');
+      const purpose = projectBriefValue('projectBriefPurpose');
+      const optionalDetails = [
+        ['Target users', projectBriefValue('projectBriefAudience')],
+        ['Screens, pages, or sections', projectBriefValue('projectBriefScreens')],
+        ['Core features', projectBriefValue('projectBriefFeatures')],
+        ['Style or vibe', projectBriefValue('projectBriefStyle')],
+        ['Colors or brand direction', projectBriefValue('projectBriefColors')],
+        ['Data, accounts, or integrations', projectBriefValue('projectBriefData')],
+        ['Things to avoid', projectBriefValue('projectBriefAvoid')],
+        ['Extra details', projectBriefValue('projectBriefNotes')]
+      ].filter(([, value]) => value);
+
+      const lines = [
+        'Build a ' + type + ' named "' + name + '".',
+        '',
+        'Project brief:',
+        '- Product type: ' + type,
+        '- Project name: ' + name,
+        '- What it does: ' + purpose
+      ];
+      optionalDetails.forEach(([label, value]) => lines.push('- ' + label + ': ' + value));
+      lines.push('- Important: treat this as a new product concept and design the experience specifically around these details, not as a generic template.');
+      if (type === 'mobile app') {
+        lines.push('- Mobile note: make it feel like a polished mobile product while still delivering the standalone browser artifact this office can preview.');
+      }
+      return lines.join('\n');
+    }
+
+    function submitProjectBrief(event) {
+      event.preventDefault();
+      const prompt = composeProjectBriefPrompt();
+      const projectName = projectBriefValue('projectBriefName');
+      const projectType = projectBriefValue('projectTypeInput') || 'web app';
+      closeStartProjectModal();
+      addChatMessage('YOU', 'New project brief: ' + projectName + ' (' + projectType + ')');
+      runCommand('new: ' + prompt);
+      if (startProjectForm) startProjectForm.reset();
+    }
+
+    if (btnStartProject) btnStartProject.addEventListener('click', openStartProjectModal);
+    if (btnCloseStartProject) btnCloseStartProject.addEventListener('click', closeStartProjectModal);
+    if (btnCancelStartProject) btnCancelStartProject.addEventListener('click', closeStartProjectModal);
+    if (startProjectForm) startProjectForm.addEventListener('submit', submitProjectBrief);
+    if (startProjectModal) {
+      startProjectModal.addEventListener('click', event => {
+        if (event.target === startProjectModal) closeStartProjectModal();
+      });
+    }
+    window.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && startProjectModal && !startProjectModal.classList.contains('hidden')) closeStartProjectModal();
+    });
+
     const lockBtn = document.getElementById('btnProjectLock');
     if (lockBtn) {
       updateProjectLockButton();
@@ -6474,6 +7291,11 @@
     document.querySelectorAll('.cmd-chip').forEach(chip => {
       chip.addEventListener('click', () => runCommand(chip.dataset.cmd));
     });
+
+    setInterval(() => {
+      updateOfficeStatus();
+      if (liveViewWorkerId && livePaneEl && !livePaneEl.classList.contains('hidden')) renderLiveAgentPanel();
+    }, 1000);
 
     window.addEventListener('load', () => {
       selectWorker(getWorker('boss'));

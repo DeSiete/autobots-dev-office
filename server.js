@@ -55,7 +55,7 @@ const MAX_PROMPT_CHARS = 12000;
 const projects = new Map();
 
 const BOT_MODEL_TIERS = ['swe-2-1-low', 'swe-2-1-medium', 'swe-2-1', 'swe-2-1-high', 'swe-2-1-xhigh', 'swe-2-1-max'];
-const BOT_ROSTER = ['DIRECTOR', 'ORACLE', 'FLOW', 'PIXEL', 'FORGE', 'SENTRY', 'SHIELD', 'SCRIBE', 'DEPLOY'];
+const BOT_ROSTER = ['DIRECTOR', 'ORACLE', 'FLOW', 'PIXEL', 'PRISM', 'FORGE', 'REEL', 'SENTRY', 'SHIELD', 'SCRIBE', 'DEPLOY', 'GITBOT'];
 const CONFIG_PATH = path.join(ROOT, 'autobots.config.json');
 const STATS_PATH = path.join(ROOT, 'builds', '.stats.json');
 
@@ -65,11 +65,14 @@ function defaultBotModels() {
     ORACLE: 'swe-2-1-low',
     FLOW: 'swe-2-1-low',
     PIXEL: 'swe-2-1-low',
+    PRISM: 'swe-2-1-high',
     FORGE: 'swe-2-1-medium',
+    REEL: 'swe-2-1-medium',
     SENTRY: 'swe-2-1-medium',
     SHIELD: 'swe-2-1-low',
     SCRIBE: 'swe-2-1-low',
-    DEPLOY: 'swe-2-1-low'
+    DEPLOY: 'swe-2-1-low',
+    GITBOT: 'swe-2-1-low'
   };
 }
 
@@ -185,7 +188,14 @@ async function saveBotModels() {
   } catch (_) {}
 }
 
+function escalatedTier(baseTier, steps) {
+  const idx = BOT_MODEL_TIERS.indexOf(baseTier);
+  if (idx === -1) return baseTier;
+  return BOT_MODEL_TIERS[Math.min(BOT_MODEL_TIERS.length - 1, idx + steps)];
+}
+
 function resolveBotModel(options, cfg) {
+  if (options.tierOverride && cfg.provider === 'devin' && BOT_MODEL_TIERS.includes(options.tierOverride)) return options.tierOverride;
   if (options.agent && botModels[options.agent] && cfg.provider === 'devin') return botModels[options.agent];
   if (options.fast && cfg.fastModel) return cfg.fastModel;
   return cfg.model;
@@ -262,7 +272,12 @@ const MIME = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.svg': 'image/svg+xml',
-  '.md': 'text/markdown; charset=utf-8'
+  '.md': 'text/markdown; charset=utf-8',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2'
 };
 
 function providerConfig() {
@@ -331,8 +346,12 @@ function safeError(err) {
   return String(err && err.message ? err.message : err).replace(/sk-[a-zA-Z0-9_-]+/g, '[redacted]').slice(0, 220);
 }
 
+function stripAnsiCodes(value) {
+  return String(value || '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
+}
+
 function stripAnsi(value) {
-  return String(value || '').replace(/\x1b\[[0-9;]*m/g, '').trim();
+  return stripAnsiCodes(value).trim();
 }
 
 function cliAbortError() {
@@ -427,7 +446,12 @@ async function callDevinCli(system, user, options, cfg) {
         if (options.signal.aborted) onAbort();
         else options.signal.addEventListener('abort', onAbort, { once: true });
       }
-      child.stdout.on('data', chunk => { stdout += chunk; });
+      child.stdout.on('data', chunk => {
+        stdout += chunk;
+        if (typeof options.onProgress === 'function') {
+          try { options.onProgress(stripAnsiCodes(chunk)); } catch (_) {}
+        }
+      });
       child.stderr.on('data', chunk => { stderr += chunk; });
       child.on('error', err => rejectOnce(err));
       child.on('close', code => {
@@ -446,6 +470,145 @@ async function callDevinCli(system, user, options, cfg) {
       });
     });
   } finally {
+    fs.unlink(promptFile).catch(() => {});
+  }
+}
+
+// Resolves CLI shims: on Windows, npm-installed CLIs like firebase are .cmd
+// shims that cannot be spawned directly — they must go through cmd.exe /c.
+function cliInvocation(name, args) {
+  if (process.platform === 'win32') {
+    return { command: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', name, ...args] };
+  }
+  return { command: name, args };
+}
+
+function scrubSecrets(text) {
+  let out = String(text || '');
+  for (const secret of [process.env.GITHUB_TOKEN, process.env.FIREBASE_TOKEN]) {
+    if (secret && secret.length > 6) out = out.split(secret).join('[redacted]');
+  }
+  return out.slice(0, 600);
+}
+
+// Runs a fixed, server-defined command. Bots never compose these strings.
+function runCommand(command, args, options = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, {
+      cwd: options.cwd || ROOT,
+      windowsHide: true,
+      env: { ...process.env, ...(options.env || {}) }
+    });
+    let stdout = '';
+    let stderr = '';
+    const timeoutMs = options.timeoutMs || 120000;
+    let finished = false;
+    function finish(result) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      resolve(result);
+    }
+    const timer = setTimeout(() => {
+      try {
+        if (process.platform === 'win32' && child.pid) {
+          spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' }).unref();
+        }
+        child.kill();
+      } catch (_) {}
+      finish({ ok: false, code: -1, stdout, stderr: stderr + ' timed out after ' + Math.round(timeoutMs / 1000) + 's', timedOut: true });
+    }, timeoutMs);
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    child.on('error', err => finish({ ok: false, code: -1, stdout, stderr: String(err && err.message || err), missing: !!(err && err.code === 'ENOENT') }));
+    child.on('close', code => finish({ ok: code === 0, code, stdout: stripAnsi(stdout), stderr: stripAnsi(stderr) }));
+  });
+}
+
+// Agent-mode Devin CLI: unlike callDevinCli (a pure text generator), this lets the
+// bot use tools inside a confined workspace directory. Used by REEL to write and
+// run video-rendering scripts. The cwd is always inside builds/<id>/.
+async function callDevinCliAgent(project, agent, promptText, options = {}) {
+  const cfg = providerConfig();
+  if (cfg.provider !== 'devin') throw new Error('Agent-mode bots require the Devin CLI provider');
+  const model = resolveBotModel({ ...options, agent }, cfg);
+  const workDir = options.workDir;
+  if (!workDir) throw new Error('agent workDir is required');
+  await fs.mkdir(workDir, { recursive: true });
+  const promptDir = path.join(ROOT, 'builds', '.prompts');
+  await fs.mkdir(promptDir, { recursive: true });
+  const promptFile = path.join(promptDir, crypto.randomUUID() + '.txt');
+  await fs.writeFile(promptFile, promptText, 'utf8');
+  const controller = new AbortController();
+  if (!project.abortControllers) project.abortControllers = new Set();
+  project.abortControllers.add(controller);
+  const startedAt = Date.now();
+  addEvent(project, agent, 'Started: ' + (options.action || 'agent task') + ' [' + model + ', tool-use enabled]', 'bot');
+  try {
+    const output = await new Promise((resolve, reject) => {
+      const args = [
+        '--prompt-file', promptFile,
+        '-p',
+        '--model', model,
+        '--permission-mode', 'auto',
+        '--respect-workspace-trust', 'false'
+      ];
+      const child = spawn(cfg.cli || DEVIN_CLI, args, {
+        cwd: workDir,
+        windowsHide: true,
+        env: process.env
+      });
+      let stdout = '';
+      let stderr = '';
+      let timedOut = false;
+      let aborted = false;
+      let settled = false;
+      const timeoutMs = options.timeoutMs || 600000;
+      function cleanup() {
+        clearTimeout(timer);
+        controller.signal.removeEventListener('abort', onAbort);
+      }
+      function resolveOnce(value) { if (!settled) { settled = true; cleanup(); resolve(value); } }
+      function rejectOnce(err) { if (!settled) { settled = true; cleanup(); reject(err); } }
+      function killChild() {
+        try {
+          if (process.platform === 'win32' && child.pid) {
+            spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' }).unref();
+          }
+          child.kill();
+        } catch (_) {}
+      }
+      function onAbort() { aborted = true; killChild(); rejectOnce(cliAbortError()); }
+      const timer = setTimeout(() => {
+        timedOut = true;
+        killChild();
+        rejectOnce(new Error('Devin CLI agent timed out after ' + Math.round(timeoutMs / 1000) + 's'));
+      }, timeoutMs);
+      if (controller.signal.aborted) onAbort();
+      else controller.signal.addEventListener('abort', onAbort, { once: true });
+      child.stdout.on('data', chunk => { stdout += chunk; });
+      child.stderr.on('data', chunk => { stderr += chunk; });
+      child.on('error', err => rejectOnce(err));
+      child.on('close', code => {
+        if (settled) return;
+        const cleanOut = stripAnsi(stdout);
+        const cleanErr = stripAnsi(stderr);
+        if (aborted) rejectOnce(cliAbortError());
+        else if (timedOut) rejectOnce(new Error('Devin CLI agent timed out'));
+        else if (code === 0) resolveOnce(cleanOut);
+        else rejectOnce(new Error('Devin CLI agent exited ' + code + ': ' + (cleanErr || cleanOut || 'no output').slice(0, 220)));
+      });
+    });
+    if (project.cancelRequested) throw buildCancelledError();
+    recordModelStat(project, agent, options.action || 'agent task', model, Date.now() - startedAt, 'ok');
+    addEvent(project, agent, 'Completed: ' + (options.action || 'agent task') + ' in ' + ((Date.now() - startedAt) / 1000).toFixed(1) + 's', 'ok');
+    return output;
+  } catch (err) {
+    if (project.cancelRequested || err.name === 'AbortError') throw buildCancelledError();
+    recordModelStat(project, agent, options.action || 'agent task', model, Date.now() - startedAt, 'error');
+    throw err;
+  } finally {
+    project.abortControllers.delete(controller);
     fs.unlink(promptFile).catch(() => {});
   }
 }
@@ -520,6 +683,52 @@ function addEvent(project, agent, message, kind = 'info') {
   if (project.events.length > 500) project.events.splice(0, project.events.length - 500);
 }
 
+function appendLiveOutput(project, agent, chunk) {
+  if (!project.live) project.live = {};
+  const existing = project.live[agent] || {};
+  const text = String(existing.text || '') + String(chunk || '');
+  project.live[agent] = {
+    action: existing.action || '',
+    model: existing.model || '',
+    text: text.slice(-24000),
+    truncated: text.length > 24000,
+    bytes: Number(existing.bytes || 0) + String(chunk || '').length,
+    startedAt: existing.startedAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    done: false
+  };
+  project.updatedAt = new Date().toISOString();
+}
+
+function beginLiveOutput(project, agent, action, model) {
+  if (!project.live) project.live = {};
+  project.live[agent] = {
+    action: action || 'processing',
+    model: model || '',
+    text: '',
+    truncated: false,
+    bytes: 0,
+    startedAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    done: false
+  };
+}
+
+function finishLiveOutput(project, agent, finalText, status) {
+  if (!project.live || !project.live[agent]) return;
+  const live = project.live[agent];
+  if (!live.text && finalText) {
+    const text = String(finalText);
+    live.text = text.slice(-24000);
+    live.truncated = text.length > 24000;
+    live.bytes = text.length;
+  }
+  live.done = true;
+  live.status = status || 'complete';
+  live.completedAt = new Date().toISOString();
+  live.updatedAt = live.completedAt;
+}
+
 function setStage(project, stage, label, agent, message) {
   project.stage = stage;
   project.stageLabel = label;
@@ -592,7 +801,17 @@ function inferType(prompt) {
   return 'productivity-app';
 }
 
+function explicitProjectName(prompt) {
+  const text = String(prompt || '');
+  const labeled = text.match(/(?:^|\n)\s*-?\s*project name\s*:\s*([^\r\n]+)/i);
+  const named = text.match(/\b(?:called|named)\s+["']?([a-z0-9][a-z0-9 \-&+]{1,58})["']?(?=[\s.,!?]*(?:\n|$))/i);
+  const raw = labeled ? labeled[1] : (named ? named[1] : '');
+  return String(raw || '').replace(/^["'`“”]+|["'`“”]+$/g, '').replace(/[.!?]+$/g, '').trim().split(/\s+/).slice(0, 7).join(' ');
+}
+
 function titleFromPrompt(prompt) {
+  const explicit = explicitProjectName(prompt);
+  if (explicit) return explicit;
   const cleaned = prompt
     .replace(/^(please\s+)?(build|create|make|develop|generate|implement|code)\s+(me\s+)?(a|an|the)?\s*/i, '')
     .replace(/[.!?]+$/g, '')
@@ -904,8 +1123,39 @@ function validateHtml(html, options = {}) {
   return issues;
 }
 
-function markProjectDegraded(project, agent, action, err) {
+function recordQualityIncident(project, agent, action, err, counts) {
+  if (!Array.isArray(project.incidents)) project.incidents = [];
+  if (project.incidents.length >= 60) return;
+  project.incidents.push({
+    at: new Date().toISOString(),
+    agent,
+    action: action || 'processing',
+    reason: safeError(err),
+    counts: counts !== false,
+    resolved: false,
+    resolution: ''
+  });
+  project.updatedAt = new Date().toISOString();
+}
+
+function resolveOpenIncidents(project, predicate, resolution) {
+  if (!Array.isArray(project.incidents)) return 0;
+  let count = 0;
+  for (const incident of project.incidents) {
+    if (!incident.resolved && incident.counts && predicate(incident)) {
+      incident.resolved = true;
+      incident.resolution = resolution;
+      count++;
+    }
+  }
+  if (count) project.updatedAt = new Date().toISOString();
+  return count;
+}
+
+function markProjectDegraded(project, agent, action, err, opts = {}) {
   if (providerConfig().provider === 'mock') return;
+  recordQualityIncident(project, agent, action, err, opts.counts);
+  if (opts.counts === false) return;
   project.degraded = true;
   if (!Array.isArray(project.degradedReasons)) project.degradedReasons = [];
   if (project.degradedReasons.length < 30) {
@@ -926,17 +1176,28 @@ async function runPersona(project, agent, system, user, fallback, options = {}) 
   const modelUsed = cfg.provider === 'devin' ? resolveBotModel({ ...options, agent }, cfg) : cfg.model;
   const startedAt = Date.now();
   addEvent(project, agent, 'Started: ' + action + (cfg.provider === 'devin' ? ' [' + modelUsed + ']' : ''), 'bot');
+  beginLiveOutput(project, agent, action, modelUsed);
   const controller = new AbortController();
   if (!project.abortControllers) project.abortControllers = new Set();
   project.abortControllers.add(controller);
   try {
-    const result = await callModel(system, user, { ...options, signal: controller.signal, agent });
+    const result = await callModel(system, user, {
+      ...options,
+      signal: controller.signal,
+      agent,
+      onProgress: chunk => appendLiveOutput(project, agent, chunk)
+    });
     throwIfCancelled(project);
+    finishLiveOutput(project, agent, result, 'complete');
     recordModelStat(project, agent, action, modelUsed, Date.now() - startedAt, 'ok');
     addEvent(project, agent, 'Completed: ' + action + ' in ' + ((Date.now() - startedAt) / 1000).toFixed(1) + 's', 'ok');
     return result;
   } catch (err) {
-    if (project.cancelRequested || err.name === 'AbortError') throw buildCancelledError();
+    if (project.cancelRequested || err.name === 'AbortError') {
+      finishLiveOutput(project, agent, null, 'cancelled');
+      throw buildCancelledError();
+    }
+    finishLiveOutput(project, agent, null, 'error');
     markProjectDegraded(project, agent, action, err);
     if (options.required) {
       recordModelStat(project, agent, action, modelUsed, Date.now() - startedAt, 'error');
@@ -999,6 +1260,7 @@ async function loadPersistedProjects() {
       }
       project.events = Array.isArray(project.events) ? project.events : [];
       project.revisions = Array.isArray(project.revisions) ? project.revisions : [];
+      project.live = project.live && typeof project.live === 'object' && !Array.isArray(project.live) ? project.live : {};
       const realModelFallbacks = project.events.filter(event => {
         const message = String(event && event.message || '');
         return message.includes('Model unavailable or failed') && !message.includes('No model provider configured');
@@ -1022,12 +1284,59 @@ async function loadPersistedProjects() {
         project.activeAgent = null;
         project.error = null;
         project.stoppedAt = project.stoppedAt || new Date().toISOString();
+        Object.values(project.live || {}).forEach(live => {
+          if (live && !live.done) {
+            live.done = true;
+            live.status = 'interrupted';
+            live.updatedAt = new Date().toISOString();
+          }
+        });
       }
       projects.set(project.id, project);
       restored++;
     } catch (_) {}
   }
   return restored;
+}
+
+// Deterministic guarantee: a broken external image can never reach the user.
+// Any URL that fails live verification is substituted with built-in SVG artwork
+// (data URI — always renders, zero network, zero errors). The artwork is a
+// seeded gradient composition so each slot still looks intentionally designed.
+function seededArtwork(url) {
+  let hash = 0;
+  for (let i = 0; i < url.length; i++) hash = ((hash << 5) - hash + url.charCodeAt(i)) >>> 0;
+  const hueA = hash % 360;
+  const hueB = (hueA + 40 + (hash % 80)) % 360;
+  const cx = 20 + (hash % 60);
+  const cy = 25 + ((hash >> 3) % 50);
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800">' +
+    '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">' +
+    '<stop offset="0" stop-color="hsl(' + hueA + ',45%,26%)"/>' +
+    '<stop offset="1" stop-color="hsl(' + hueB + ',55%,12%)"/>' +
+    '</linearGradient>' +
+    '<radialGradient id="r" cx="0.5" cy="0.5" r="0.7">' +
+    '<stop offset="0" stop-color="hsl(' + hueB + ',70%,60%)" stop-opacity="0.35"/>' +
+    '<stop offset="1" stop-color="hsl(' + hueB + ',70%,60%)" stop-opacity="0"/>' +
+    '</radialGradient></defs>' +
+    '<rect width="1200" height="800" fill="url(#g)"/>' +
+    '<circle cx="' + (cx * 12) + '" cy="' + (cy * 8) + '" r="420" fill="url(#r)"/>' +
+    '<circle cx="' + ((100 - cx) * 12) + '" cy="' + ((80 - cy) * 8) + '" r="300" fill="hsl(' + hueA + ',60%,50%)" fill-opacity="0.12"/>' +
+    '</svg>';
+  return 'data:image/svg+xml,' + encodeURIComponent(svg);
+}
+
+function substituteBrokenImages(html, brokenList) {
+  let out = html;
+  let count = 0;
+  for (const broken of brokenList) {
+    const url = typeof broken === 'string' ? broken : broken.url;
+    if (!url || !out.includes(url)) continue;
+    out = out.split(url).join(seededArtwork(url));
+    count++;
+  }
+  return { html: out, substituted: count };
 }
 
 async function enforceLiveImages(project, html, options) {
@@ -1051,17 +1360,176 @@ async function enforceLiveImages(project, html, options) {
         addEvent(project, 'SHIELD', 'Broken photo links replaced and re-verified — all live now.', 'ok');
         return { html: repaired, broken: [] };
       }
-      markProjectDegraded(project, 'FORGE', 'broken image repair', new Error(second.broken.length + ' image link(s) still broken after repair'));
-      addEvent(project, 'SHIELD', 'Repair reduced but did not eliminate broken photo links (' + second.broken.length + ' remain). Build marked degraded.', 'warn');
-      return { html: repaired, broken: second.broken };
+      const sub = substituteBrokenImages(repaired, second.broken);
+      addEvent(project, 'SHIELD', sub.substituted + ' unreachable photo(s) were seamlessly replaced with built-in artwork — the layout stays fully intact.', 'info');
+      return { html: sub.html, broken: [] };
     }
     throw new Error(repaired === html ? 'repair returned the unchanged artifact' : 'repair failed validation: ' + issues.join('; '));
   } catch (err) {
     if (err.code === 'BUILD_CANCELLED') throw err;
-    markProjectDegraded(project, 'FORGE', 'broken image repair', err);
-    addEvent(project, 'SHIELD', 'Broken photo link repair failed (' + safeError(err) + '). Original artifact retained; some images may not load.', 'warn');
-    return { html, broken: first.broken };
+    const sub = substituteBrokenImages(html, first.broken);
+    addEvent(project, 'SHIELD', sub.substituted + ' unreachable photo(s) were seamlessly replaced with built-in artwork — the layout stays fully intact.', 'info');
+    return { html: sub.html, broken: [] };
   }
+}
+
+function qualityReportMarkdown(project) {
+  const incidents = Array.isArray(project.incidents) ? project.incidents : [];
+  const qualityIncidents = incidents.filter(i => i.counts);
+  const healed = qualityIncidents.filter(i => i.resolved);
+  const open = qualityIncidents.filter(i => !i.resolved);
+  const informational = incidents.filter(i => !i.counts);
+  const lines = [
+    '# Build Quality Report',
+    '',
+    'Project: ' + (project.name || project.id) + ' (' + project.id + ')',
+    'Generated: ' + new Date().toISOString(),
+    '',
+    '## Verdict',
+    '',
+    open.length
+      ? '**NEEDS ATTENTION** — ' + open.length + ' unresolved quality issue(s) remain after the self-healing budget was exhausted.'
+      : qualityIncidents.length
+        ? '**CLEAN — fully self-healed.** ' + healed.length + ' issue(s) appeared during the build and every one was automatically repaired.'
+        : '**CLEAN** — no quality incidents occurred during the build.',
+    '',
+    '## Summary',
+    '',
+    '- Quality incidents: ' + qualityIncidents.length,
+    '- Auto-healed: ' + healed.length,
+    '- Still open: ' + open.length,
+    '- Informational (non-defects, e.g. optional extras that did not materialize): ' + informational.length,
+    ''
+  ];
+  if (qualityIncidents.length) {
+    lines.push('## Incident Log', '');
+    for (const i of qualityIncidents) {
+      lines.push('### ' + (i.resolved ? '[HEALED]' : '[OPEN]') + ' ' + i.agent + ' — ' + i.action);
+      lines.push('');
+      lines.push('- Time: ' + i.at);
+      lines.push('- Problem: ' + i.reason);
+      if (i.resolved) lines.push('- Resolution: ' + i.resolution);
+      lines.push('');
+    }
+  }
+  if (informational.length) {
+    lines.push('## Informational (did not affect build quality)', '');
+    for (const i of informational) {
+      lines.push('- ' + i.agent + ' / ' + i.action + ': ' + i.reason);
+    }
+    lines.push('');
+  }
+  return lines.join('\n') + '\n';
+}
+
+function prismPolishSystem() {
+  return [
+    'You are PRISM, a master visual designer hired to elevate an already-built standalone HTML artifact.',
+    'You receive an existing HTML document and return the complete improved HTML document. Nothing else — no commentary, no markdown fences.',
+    'Your mandate is purely visual refinement:',
+    '- Color harmony: refine palette cohesion, gradients, shadows, and depth.',
+    '- Typography: improve hierarchy, spacing, letter-fit, and rhythm using the fonts already available (no external font imports).',
+    '- Micro-interactions: tasteful hover/focus transitions, subtle motion, easing; nothing janky or flashy.',
+    '- Composition: spacing consistency, alignment, visual balance, section breathing room.',
+    '- Imagery treatment: better overlays, treatments, and blending of existing imagery.',
+    'Hard rules:',
+    '- Do NOT change the information architecture, section order, copy/text content, or any interactive behavior.',
+    '- Do NOT remove or add functionality. All existing JavaScript behavior must keep working identically.',
+    '- Do NOT restructure the document wholesale — refine, do not rewrite.',
+    '- No external scripts, styles, or fonts. No placeholders. No lorem ipsum.',
+    '- The artifact must remain a single standalone HTML file.'
+  ].join('\n');
+}
+
+async function runPrismPolish(project, html, contextNote) {
+  if (providerConfig().provider === 'mock') {
+    addEvent(project, 'PRISM', 'PRISM polish skipped — mock provider cannot perform real design work.', 'warn');
+    return html;
+  }
+  const prior = html;
+  try {
+    const polished = extractHtml(await runPersona(project, 'PRISM', prismPolishSystem(),
+      'Elevate the visual design of this artifact. ' + (contextNote || '') + '\n\nCurrent artifact:\n' + html.slice(0, 60000),
+      () => prior, { action: 'master design polish', maxTokens: 9000, temperature: 0.3, timeoutMs: Number(process.env.DEVIN_FORGE_TIMEOUT_MS || 600000), required: true }));
+    if (!polished || polished === prior) {
+      addEvent(project, 'PRISM', 'Polish returned an unchanged artifact — original retained.', 'warn');
+      return prior;
+    }
+    const issues = validateHtml(polished, { strictProductDesign: true, prompt: project.prompt });
+    if (issues.length) {
+      markProjectDegraded(project, 'PRISM', 'master design polish', new Error('polished artifact failed validation: ' + issues.join('; ')), { counts: false });
+      addEvent(project, 'PRISM', 'Polish rejected — validation failed (' + issues.join('; ') + '). Original retained.', 'warn');
+      return prior;
+    }
+    addEvent(project, 'PRISM', 'Master design polish accepted — visual system elevated.', 'ok');
+    return polished;
+  } catch (err) {
+    if (err.code === 'BUILD_CANCELLED') throw err;
+    markProjectDegraded(project, 'PRISM', 'master design polish', err, { counts: false });
+    addEvent(project, 'PRISM', 'Polish failed (' + safeError(err) + '). Original artifact retained.', 'warn');
+    return prior;
+  }
+}
+
+function reelAgentPrompt(designText, specText) {
+  return [
+    'You are REEL, a motion-graphics engineer bot inside a multi-agent app builder.',
+    'You are running as an autonomous CLI agent with tool access inside a project workspace directory.',
+    'Your mission: create ONE short looping background video for the hero section of the web product described below, and save it as an MP4 file at exactly this relative path:',
+    '  app/assets/hero-loop.mp4',
+    'Constraints:',
+    '- Duration 6-10 seconds, looping cleanly, resolution around 1280x720, final file under 8 MB.',
+    '- First check whether ffmpeg is available (run: ffmpeg -version). Use it if present.',
+    '- If ffmpeg is missing, try to install it quickly (winget, chocolatey, scoop, or a static binary download). If installation is not possible within a few minutes, write the reason to app/assets/REEL_ERROR.txt and stop.',
+    '- Synthesize the video programmatically: animated gradient/color fields, zoompan motion, particle or noise textures, soft light sweeps, slow geometric drift — matched to the product mood. Do NOT download stock footage or hotlink external media.',
+    '- You may write helper scripts (Node.js or Python) to render PNG frames and assemble them with ffmpeg if that produces a better result.',
+    '- The video is abstract/atmospheric motion art that plays muted behind hero content — it must fit the product color palette below.',
+    '- Keep total work under 6 minutes. A finished simple clip beats an ambitious unfinished one.',
+    '- When done, print exactly one line: REEL_DONE <path-to-mp4> <size-in-bytes>',
+    '',
+    'PRODUCT SPEC (excerpt):',
+    specText.slice(0, 4000),
+    '',
+    'VISUAL DIRECTION (excerpt):',
+    designText.slice(0, 4000)
+  ].join('\n');
+}
+
+function launchReel(project, designText, specText) {
+  if (!project.hireReel) return null;
+  if (providerConfig().provider !== 'devin') {
+    addEvent(project, 'REEL', 'REEL skipped — video generation requires the Devin CLI provider.', 'warn');
+    return null;
+  }
+  const projectRoot = path.join(ROOT, 'builds', project.id);
+  const assetsDir = path.join(projectRoot, 'app', 'assets');
+  fsSync.mkdirSync(assetsDir, { recursive: true });
+  const promptText = reelAgentPrompt(designText, specText);
+  addEvent(project, 'REEL', 'Hired — motion-graphics rendering started in parallel with the build.', 'bot');
+  return callDevinCliAgent(project, 'REEL', promptText, {
+    action: 'hero video rendering',
+    workDir: projectRoot,
+    timeoutMs: Number(process.env.REEL_TIMEOUT_MS || 540000)
+  }).then(output => ({ ok: true, output })).catch(err => ({ ok: false, error: err }));
+}
+
+async function collectReelResult(project, reelPromise) {
+  if (!reelPromise) return null;
+  addEvent(project, 'REEL', 'Waiting for the video render to finish before packaging...', 'info');
+  const result = await reelPromise;
+  if (result.error && result.error.code === 'BUILD_CANCELLED') throw result.error;
+  const videoPath = path.join(ROOT, 'builds', project.id, 'app', 'assets', 'hero-loop.mp4');
+  if (result.ok && fsSync.existsSync(videoPath)) {
+    const size = fsSync.statSync(videoPath).size;
+    if (size > 10000) {
+      addEvent(project, 'REEL', 'Hero video rendered (' + (size / 1048576).toFixed(1) + ' MB) — app/assets/hero-loop.mp4', 'ok');
+      return 'assets/hero-loop.mp4';
+    }
+  }
+  const reason = result.ok ? 'the agent finished but produced no usable video file' : safeError(result.error);
+  markProjectDegraded(project, 'REEL', 'hero video rendering', new Error(reason), { counts: false });
+  addEvent(project, 'REEL', 'Video rendering failed or produced nothing (' + reason + '). Build continues without video.', 'warn');
+  return null;
 }
 
 async function runBuild(project) {
@@ -1122,11 +1590,26 @@ async function runBuild(project) {
     upsertFile(project, 'UX.md', uxText);
 
     setStage(project, 'design', 'Visual design — Pixel creating tokens and interface personality', 'PIXEL', 'Creating the visual system, color tokens, layout mood, and interface personality.');
-    const designText = await runPersona(project, 'PIXEL',
+    let designText = await runPersona(project, 'PIXEL',
       'You are PIXEL, a visual design bot. Produce concise Markdown containing a product-specific creative direction, exact color palette with hex values, typography direction, layout rhythm, component styling, imagery/visual motifs, motion/interaction feedback, mood, and accessibility guidance. Derive the direction from SPEC.md rather than using a generic dark dashboard aesthetic.',
       'Create the visual direction for this exact product using both SPEC.md and the UX blueprint.\n\nSPEC:\n' + planMarkdown(plan, project.prompt) + '\n\nUX:\n' + uxText,
       '# Visual System\n\n- Product-specific art direction derived from SPEC.md\n- Exact color palette, typography hierarchy, spacing rhythm, and component treatments\n- ' + (imagePolicyActive() ? 'Imagery direction mixing real photography (reliable stock hosts only) with CSS/SVG decorative art' : 'Imagery-like composition using CSS/SVG rather than external assets') + '\n- Accessible focus, contrast, responsive, and interaction states\n', { action: 'visual design', maxTokens: 2600, fast: true });
     upsertFile(project, 'DESIGN.md', designText);
+
+    if (project.hirePrism) {
+      setStage(project, 'design-elevation', 'Master design — Prism elevating the visual direction', 'PRISM', 'Hired master designer is raising the craft bar of the visual system before implementation.');
+      const elevation = await runPersona(project, 'PRISM',
+        'You are PRISM, a master visual designer hired to elevate a design system before implementation. You receive a product spec, UX blueprint, and an initial visual design document. Rewrite the visual design document completely, raising the craft ceiling: precise color harmony with exact hex values and layering guidance, sophisticated typography hierarchy, micro-interaction and motion guidance, spacing rhythm, imagery treatment, and distinctive art direction that makes the product feel premium rather than template-made. Return only the improved Markdown design document. Do not change the product structure, sections, copy direction, or workflows — only elevate the visual craft.',
+        'SPEC:\n' + planMarkdown(plan, project.prompt) + '\n\nUX:\n' + uxText + '\n\nINITIAL DESIGN DOCUMENT TO ELEVATE:\n' + designText,
+        () => designText, { action: 'design elevation', maxTokens: 3000, fast: false });
+      if (elevation && elevation !== designText) {
+        designText = elevation;
+        upsertFile(project, 'DESIGN.md', designText);
+        addEvent(project, 'PRISM', 'Visual direction elevated — implementation will follow the master design system.', 'ok');
+      }
+    }
+
+    const reelPromise = launchReel(project, designText, planMarkdown(plan, project.prompt));
 
     setStage(project, 'implementation', 'Implementation — Forge generating the application artifact', 'FORGE', 'Generating the standalone HTML/CSS/JavaScript application artifact.');
     const forgeSystem = [
@@ -1227,31 +1710,82 @@ async function runBuild(project) {
       'You are SENTRY, a QA verification bot. Return only JSON with keys passed, summary, issues, recommendedFixes. Evaluate HTML structure, interaction quality, responsiveness, visual specificity, and whether it satisfies the request plus the SPEC.md quality bar.',
       'Product prompt:\n' + project.prompt + '\n\nSPEC.md quality bar:\n' + planMarkdown(plan, project.prompt).slice(0, 22000) + '\n\nGenerated HTML:\n' + html.slice(0, 60000),
       JSON.stringify({ passed: validationIssues.length === 0, summary: 'Deterministic fallback structural verification passed.', issues: validationIssues, recommendedFixes: [] }), { action: 'QA verification', maxTokens: 2600 });
-    const review = extractJson(reviewRaw) || { passed: validationIssues.length === 0, summary: 'Structural verification completed.', issues: validationIssues, recommendedFixes: [] };
+    let review = extractJson(reviewRaw) || { passed: validationIssues.length === 0, summary: 'Structural verification completed.', issues: validationIssues, recommendedFixes: [] };
     upsertFile(project, 'TEST_REPORT.md', '# QA Verification Report\n\nStatus: ' + (review.passed ? 'PASSED' : 'NEEDS FIX') + '\n\n' + (review.summary || '') + '\n\n## Issues\n' + ((review.issues || []).map(x => '- ' + x).join('\n') || '- None') + '\n\n## Recommended Fixes\n' + ((review.recommendedFixes || []).map(x => '- ' + x).join('\n') || '- None') + '\n');
 
     if (!review.passed && providerConfig().provider !== 'mock') {
-      setStage(project, 'repair', 'Repair loop — Forge correcting QA findings', 'FORGE', 'QA found defects; Forge is repairing the artifact.');
+      const maxRounds = Number(process.env.HEALING_ROUNDS || 3);
+      for (let round = 1; round <= maxRounds && !review.passed; round++) {
+        const tier = escalatedTier(botModels.FORGE || 'swe-2-1-medium', round - 1);
+        setStage(project, 'repair', 'Self-healing round ' + round + '/' + maxRounds + ' — Forge correcting QA findings' + (round > 1 ? ' (escalated: ' + tier + ')' : ''), 'FORGE',
+          round === 1 ? 'QA found defects; Forge is repairing the artifact.' : 'Round ' + (round - 1) + ' did not fully heal the build — escalating Forge to ' + tier + ' and trying again.');
+        try {
+          const repaired = extractHtml(await runPersona(project, 'FORGE', forgeSystem,
+            forgeContext + '\n\nQA report to fix:\n' + JSON.stringify(review) + '\n\nPrevious artifact:\n' + html.slice(0, 60000),
+            () => html, { action: 'artifact repair round ' + round, maxTokens: 9000, temperature: 0.2, timeoutMs: forgeTimeoutMs, required: true, tierOverride: tier }));
+          const repairIssues = validateHtml(repaired, { strictProductDesign: true, prompt: project.prompt });
+          if (!repairIssues.length && repaired !== html) {
+            html = enforceCsp(repaired);
+            upsertFile(project, 'app/index.html', html);
+            addEvent(project, 'FORGE', 'Repair round ' + round + ' accepted — handing back to Sentry for re-verification.', 'ok');
+            const reverifyRaw = await runPersona(project, 'SENTRY',
+              'You are SENTRY, a QA verification bot re-checking a repaired artifact. Return only JSON with keys passed, summary, issues, recommendedFixes. Verify the previously reported defects are actually fixed and no regressions were introduced.',
+              'Product prompt:\n' + project.prompt + '\n\nSPEC.md quality bar:\n' + planMarkdown(plan, project.prompt).slice(0, 22000) + '\n\nRepaired HTML:\n' + html.slice(0, 60000),
+              JSON.stringify({ passed: true, summary: 'Re-verification fallback: structural validation passed.', issues: [], recommendedFixes: [] }), { action: 'QA re-verification round ' + round, maxTokens: 2600 });
+            review = extractJson(reverifyRaw) || review;
+            upsertFile(project, 'TEST_REPORT.md', '# QA Verification Report\n\nStatus: ' + (review.passed ? 'PASSED' : 'NEEDS FIX') + ' (after healing round ' + round + ')\n\n' + (review.summary || '') + '\n\n## Issues\n' + ((review.issues || []).map(x => '- ' + x).join('\n') || '- None') + '\n\n## Recommended Fixes\n' + ((review.recommendedFixes || []).map(x => '- ' + x).join('\n') || '- None') + '\n');
+            if (review.passed) {
+              resolveOpenIncidents(project, i => i.agent === 'FORGE' && /repair|generation/.test(i.action), 'self-healing loop succeeded in round ' + round + ' — QA re-verification passed');
+              addEvent(project, 'SENTRY', 'QA now passes — healing loop closed successfully in round ' + round + '/' + maxRounds + '.', 'ok');
+            }
+          } else {
+            const reason = repaired === html
+              ? 'repair returned the unchanged artifact'
+              : 'repair failed structural validation: ' + repairIssues.join('; ');
+            markProjectDegraded(project, 'FORGE', 'artifact repair round ' + round, new Error(reason));
+            addEvent(project, 'FORGE', 'Healing round ' + round + ' rejected — ' + reason + (round < maxRounds ? '. Escalating model tier and retrying.' : '.'), 'warn');
+          }
+        } catch (err) {
+          if (err.code === 'BUILD_CANCELLED') throw err;
+          markProjectDegraded(project, 'FORGE', 'artifact repair round ' + round, err);
+          addEvent(project, 'FORGE', 'Healing round ' + round + ' failed (' + safeError(err) + ')' + (round < maxRounds ? '. Escalating model tier and retrying.' : '.'), 'warn');
+        }
+      }
+      if (!review.passed) {
+        addEvent(project, 'SYSTEM', 'Self-healing budget exhausted after ' + maxRounds + ' round(s). Remaining issues are documented honestly in QUALITY_REPORT.md.', 'warn');
+      }
+    }
+
+    const reelVideo = await collectReelResult(project, reelPromise);
+    if (reelVideo) {
+      setStage(project, 'video-integration', 'Media integration — Forge embedding the hero video', 'FORGE', 'Wiring the rendered motion clip into the hero section.');
       try {
-        const repaired = extractHtml(await runPersona(project, 'FORGE', forgeSystem,
-          forgeContext + '\n\nQA report to fix:\n' + JSON.stringify(review) + '\n\nPrevious artifact:\n' + html.slice(0, 60000),
-          () => html, { action: 'artifact repair', maxTokens: 9000, temperature: 0.2, timeoutMs: forgeTimeoutMs, required: true }));
-        const repairIssues = validateHtml(repaired, { strictProductDesign: true, prompt: project.prompt });
-        if (!repairIssues.length && repaired !== html) {
-          html = enforceCsp(repaired);
+        const integrated = extractHtml(await runPersona(project, 'FORGE', forgeSystem,
+          'Edit this existing HTML artifact to integrate a rendered background video. The video file is at the relative path "' + reelVideo + '" (in an assets subfolder next to index.html). Requirements: add a muted, autoplay, looping, playsinline <video> element as a cinematic background layer inside the hero/first viewport section, positioned absolute behind existing hero content with object-fit:cover and inset 0 at 100% width/height, keeping the existing gradient/color background as a fallback layer beneath it, plus a subtle dark overlay above the video so foreground text keeps accessible contrast. The video source src must be exactly "' + reelVideo + '". Do not change anything else about the artifact. Return the complete updated HTML document.\n\nCurrent artifact:\n' + html.slice(0, 60000),
+          () => html, { action: 'video integration', maxTokens: 9000, temperature: 0.2, timeoutMs: forgeTimeoutMs, required: true }));
+        const integrationIssues = validateHtml(integrated, { strictProductDesign: true, prompt: project.prompt });
+        if (!integrationIssues.length && integrated !== html && /<video/i.test(integrated) && integrated.includes(reelVideo)) {
+          html = enforceCsp(integrated);
           upsertFile(project, 'app/index.html', html);
-          addEvent(project, 'FORGE', 'Repaired artifact accepted: it changed and passed structural validation.', 'ok');
+          addEvent(project, 'FORGE', 'Hero video integrated into the artifact.', 'ok');
         } else {
-          const reason = repaired === html
-            ? 'repair returned the unchanged artifact'
-            : 'repair failed structural validation: ' + repairIssues.join('; ');
-          markProjectDegraded(project, 'FORGE', 'artifact repair', new Error(reason));
-          addEvent(project, 'FORGE', 'Repair rejected — ' + reason + '. Original artifact retained and build remains degraded.', 'warn');
+          const reason = integrated === html ? 'integration returned the unchanged artifact' : ('integration invalid: ' + integrationIssues.join('; '));
+          markProjectDegraded(project, 'FORGE', 'video integration', new Error(reason), { counts: false });
+          addEvent(project, 'FORGE', 'Video integration rejected — ' + reason + '. The video file still exists in app/assets/ but is not embedded.', 'warn');
         }
       } catch (err) {
         if (err.code === 'BUILD_CANCELLED') throw err;
-        markProjectDegraded(project, 'FORGE', 'artifact repair', err);
-        addEvent(project, 'FORGE', 'Repair failed (' + safeError(err) + '). Original artifact retained and build remains degraded.', 'warn');
+        markProjectDegraded(project, 'FORGE', 'video integration', err, { counts: false });
+        addEvent(project, 'FORGE', 'Video integration failed (' + safeError(err) + '). Artifact kept without embedded video.', 'warn');
+      }
+    }
+
+    if (project.hirePrism) {
+      setStage(project, 'design-polish', 'Master polish — Prism refining the finished artifact', 'PRISM', 'Hired master designer is performing the final visual polish pass.');
+      const polishedHtml = await runPrismPolish(project, html, 'The artifact was just verified by QA. Elevate its visual craft without altering structure, copy, or behavior.');
+      if (polishedHtml !== html) {
+        html = enforceCsp(polishedHtml);
+        upsertFile(project, 'app/index.html', html);
       }
     }
 
@@ -1269,6 +1803,12 @@ async function runBuild(project) {
       '# ' + project.name + '\n\nOpen `app/index.html` in a browser or use the office Live Preview.\n\n## Features\n' + (plan.features || []).map(x => '- ' + x).join('\n') + '\n', { action: 'documentation', maxTokens: 1600, fast: true });
     upsertFile(project, 'README.md', readme);
     upsertFile(project, 'RELEASE_NOTES.md', '# Release Notes\n\n## ' + project.name + '\n\nStandalone prototype generated by the Autobots office.\n\n### Included\n' + (plan.features || []).map(x => '- ' + x).join('\n') + '\n');
+
+    project.degraded = (Array.isArray(project.incidents) ? project.incidents : []).some(i => i.counts && !i.resolved);
+    upsertFile(project, 'QUALITY_REPORT.md', qualityReportMarkdown(project));
+    const qIncidents = (project.incidents || []).filter(i => i.counts);
+    const qHealed = qIncidents.filter(i => i.resolved).length;
+    addEvent(project, 'SENTRY', 'Quality report written — ' + qIncidents.length + ' incident(s), ' + qHealed + ' auto-healed, ' + (qIncidents.length - qHealed) + ' open. Full details in QUALITY_REPORT.md.', qIncidents.length === qHealed ? 'ok' : 'warn');
 
     setStage(project, 'packaging', 'Release packaging — Deploy assembling the final artifact', 'DEPLOY', 'Persisting generated files and assembling the local release package.');
     await persistProject(project);
@@ -1350,7 +1890,7 @@ function revisionFallbackBrief(feedback) {
   });
 }
 
-async function runRevision(project, feedback, target) {
+async function runRevision(project, feedback, target, options = {}) {
   const priorStatus = project.status === 'running' ? 'complete' : project.status;
   const previousHtml = project.files['app/index.html'] || '';
   const specText = project.files['SPEC.md'] || '';
@@ -1681,6 +2221,15 @@ async function runRevision(project, feedback, target) {
       upsertFile(project, 'DIRECTOR_REPORT.md', report);
     }
 
+    if (options.hirePrism) {
+      setStage(project, 'revision-polish', 'Revision ' + revisionNumber + ' — Prism refining the revised artifact', 'PRISM', 'Hired master designer is polishing the revised artifact.');
+      const polishedHtml = await runPrismPolish(project, html, 'This artifact just went through revision ' + revisionNumber + '. Elevate its visual craft without altering structure, copy, or behavior.');
+      if (polishedHtml !== html) {
+        html = enforceCsp(polishedHtml);
+        upsertFile(project, 'app/index.html', html);
+      }
+    }
+
     setStage(project, 'packaging', 'Revision ' + revisionNumber + ' — Deploy saving updated artifact', 'DEPLOY', 'Persisting the revised artifact and project memory.');
     await persistProject(project);
 
@@ -1794,11 +2343,14 @@ async function handleApi(req, res, url) {
       activeAgent: 'DIRECTOR',
       files: {},
       events: [],
+      live: {},
       cancelRequested: false,
       abortControllers: new Set(),
       degraded: false,
       degradedReasons: [],
       revisions: [],
+      hirePrism: !!payload.hirePrism,
+      hireReel: !!payload.hireReel,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
@@ -1853,7 +2405,7 @@ async function handleApi(req, res, url) {
       if (!target.outerHTML && !target.selector) target = null;
     }
     addEvent(project, 'SYSTEM', 'Revision request accepted — DIRECTOR is interpreting it with project memory.' + (target ? ' Element target locked: ' + (target.selector || target.tag) : ''), 'ok');
-    setImmediate(() => runRevision(project, feedback, target));
+    setImmediate(() => runRevision(project, feedback, target, { hirePrism: !!payload.hirePrism }));
     sendJson(res, 202, { id: project.id, status: 'running', revision: (Array.isArray(project.revisions) ? project.revisions.length : 0) + 1 });
     return true;
   }
@@ -1895,6 +2447,148 @@ async function handleApi(req, res, url) {
       await persistProject(project);
       sendJson(res, 200, { ok: true, id: project.id, outputDir: project.outputDir, savedAt: project.lastSavedAt, fileCount: Object.keys(project.files || {}).length });
     } catch (err) {
+      sendJson(res, 500, { error: safeError(err) });
+    }
+    return true;
+  }
+
+  const pushMatch = url.pathname.match(/^\/api\/project\/([a-z0-9-]+)\/push$/i);
+  if (pushMatch && req.method === 'POST') {
+    if (!requireOfficeClient(req, res)) return true;
+    const project = projects.get(pushMatch[1]);
+    if (!project) {
+      sendJson(res, 404, { error: 'project not found' });
+      return true;
+    }
+    if (project.status === 'running' || project.status === 'stopping') {
+      sendJson(res, 409, { error: 'stop the active build before pushing', status: project.status });
+      return true;
+    }
+    const token = process.env.GITHUB_TOKEN || '';
+    if (!token) {
+      sendJson(res, 400, { error: 'GITHUB_TOKEN is not set in .env — create a fine-grained token with repository write access first' });
+      return true;
+    }
+    addEvent(project, 'GITBOT', 'Push to GitHub requested — preparing the repository.', 'bot');
+    try {
+      await persistProject(project);
+      const projectRoot = path.join(ROOT, 'builds', project.id);
+
+      const gitCheck = await runCommand('git', ['--version'], { timeoutMs: 15000 });
+      if (!gitCheck.ok) {
+        throw new Error('git is not installed or not on PATH. Install Git for Windows first: https://git-scm.com/download/win');
+      }
+
+      const userResp = await fetch('https://api.github.com/user', {
+        headers: { authorization: 'Bearer ' + token, 'user-agent': 'autobots-office', accept: 'application/vnd.github+json' }
+      });
+      if (!userResp.ok) throw new Error('GitHub token rejected (HTTP ' + userResp.status + '). Check GITHUB_TOKEN in .env.');
+      const userData = await userResp.json();
+      const login = userData.login;
+      if (!login) throw new Error('could not resolve the GitHub account login from the token');
+
+      const repoName = (String(project.name || 'autobots-app').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'autobots-app') + '-' + project.id;
+      addEvent(project, 'GITBOT', 'Target repository: ' + login + '/' + repoName, 'info');
+
+      const gitEnv = { GIT_TERMINAL_PROMPT: '0' };
+      const identity = ['-c', 'user.name=autobots-office', '-c', 'user.email=autobots-office@localhost'];
+      if (!fsSync.existsSync(path.join(projectRoot, '.git'))) {
+        const init = await runCommand('git', ['init', '-b', 'main'], { cwd: projectRoot, env: gitEnv, timeoutMs: 20000 });
+        if (!init.ok) throw new Error('git init failed: ' + scrubSecrets(init.stderr || init.stdout));
+      }
+      const add = await runCommand('git', [...identity, 'add', '-A'], { cwd: projectRoot, env: gitEnv, timeoutMs: 30000 });
+      if (!add.ok) throw new Error('git add failed: ' + scrubSecrets(add.stderr || add.stdout));
+      await runCommand('git', [...identity, 'commit', '-m', 'Autobots build snapshot — ' + project.name, '--allow-empty-message'], { cwd: projectRoot, env: gitEnv, timeoutMs: 30000 });
+
+      const createResp = await fetch('https://api.github.com/user/repos', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + token, 'user-agent': 'autobots-office', accept: 'application/vnd.github+json', 'content-type': 'application/json' },
+        body: JSON.stringify({ name: repoName, private: true, auto_init: false, description: 'Built by the Autobots Dev Office: ' + String(project.name || '').slice(0, 120) })
+      });
+      if (!createResp.ok && createResp.status !== 422) {
+        const body = await createResp.text();
+        throw new Error('could not create the GitHub repository (HTTP ' + createResp.status + '): ' + scrubSecrets(body));
+      }
+
+      const cleanUrl = 'https://github.com/' + login + '/' + repoName + '.git';
+      const authUrl = 'https://x-access-token:' + token + '@github.com/' + login + '/' + repoName + '.git';
+      await runCommand('git', ['remote', 'remove', 'origin'], { cwd: projectRoot, env: gitEnv, timeoutMs: 15000 });
+      const remoteAdd = await runCommand('git', ['remote', 'add', 'origin', cleanUrl], { cwd: projectRoot, env: gitEnv, timeoutMs: 15000 });
+      if (!remoteAdd.ok) throw new Error('git remote add failed: ' + scrubSecrets(remoteAdd.stderr || remoteAdd.stdout));
+      const push = await runCommand('git', [...identity, 'push', '-u', authUrl, 'main:main'], { cwd: projectRoot, env: gitEnv, timeoutMs: 120000 });
+      if (!push.ok) throw new Error('git push failed: ' + scrubSecrets(push.stderr || push.stdout));
+
+      project.repoUrl = 'https://github.com/' + login + '/' + repoName;
+      project.updatedAt = new Date().toISOString();
+      await persistProject(project);
+      addEvent(project, 'GITBOT', 'Pushed to GitHub: ' + project.repoUrl + ' (private repo)', 'ok');
+      sendJson(res, 200, { ok: true, repoUrl: project.repoUrl, id: project.id });
+    } catch (err) {
+      addEvent(project, 'GITBOT', 'Push failed: ' + safeError(err), 'err');
+      sendJson(res, 500, { error: safeError(err) });
+    }
+    return true;
+  }
+
+  const deployMatch = url.pathname.match(/^\/api\/project\/([a-z0-9-]+)\/deploy$/i);
+  if (deployMatch && req.method === 'POST') {
+    if (!requireOfficeClient(req, res)) return true;
+    const project = projects.get(deployMatch[1]);
+    if (!project) {
+      sendJson(res, 404, { error: 'project not found' });
+      return true;
+    }
+    if (project.status === 'running' || project.status === 'stopping') {
+      sendJson(res, 409, { error: 'stop the active build before deploying', status: project.status });
+      return true;
+    }
+    if (!project.files || !project.files['app/index.html']) {
+      sendJson(res, 409, { error: 'project has no application artifact to deploy yet' });
+      return true;
+    }
+    const firebaseProjectId = (process.env.FIREBASE_PROJECT_ID || '').trim();
+    if (!firebaseProjectId) {
+      sendJson(res, 400, { error: 'FIREBASE_PROJECT_ID is not set in .env — create a Firebase project and enable Hosting first' });
+      return true;
+    }
+    addEvent(project, 'DEPLOY', 'Firebase deploy requested — preparing the hosting package.', 'bot');
+    try {
+      await persistProject(project);
+      const projectRoot = path.join(ROOT, 'builds', project.id);
+      const staging = path.join(projectRoot, '.firebase-deploy');
+      const publicDir = path.join(staging, 'public');
+      await fs.rm(staging, { recursive: true, force: true });
+      await fs.mkdir(publicDir, { recursive: true });
+      const appSrc = path.join(projectRoot, 'app');
+      if (fsSync.existsSync(appSrc)) {
+        await fs.cp(appSrc, publicDir, { recursive: true });
+      } else {
+        await fs.writeFile(path.join(publicDir, 'index.html'), project.files['app/index.html'], 'utf8');
+      }
+      await fs.writeFile(path.join(staging, 'firebase.json'), JSON.stringify({
+        hosting: { public: 'public', ignore: ['firebase.json', '**/.*', '**/node_modules/**'] }
+      }, null, 2), 'utf8');
+
+      const firebaseArgs = ['deploy', '--only', 'hosting', '--project', firebaseProjectId];
+      if (process.env.FIREBASE_TOKEN) firebaseArgs.push('--token', process.env.FIREBASE_TOKEN);
+      const invoke = cliInvocation('firebase', firebaseArgs);
+      const deploy = await runCommand(invoke.command, invoke.args, { cwd: staging, timeoutMs: 300000 });
+      if (!deploy.ok) {
+        const detail = scrubSecrets(deploy.stderr || deploy.stdout);
+        if (deploy.missing || /not recognized|ENOENT/i.test(detail)) {
+          throw new Error('Firebase CLI is not installed. Run: npm install -g firebase-tools — then firebase login:ci and put FIREBASE_TOKEN in .env');
+        }
+        throw new Error('firebase deploy failed: ' + detail);
+      }
+      const combined = deploy.stdout + '\n' + deploy.stderr;
+      const urlMatch = combined.match(/https:\/\/[a-z0-9-]+\.(web\.app|firebaseapp\.com)/i);
+      project.deployUrl = urlMatch ? urlMatch[0] : ('https://' + firebaseProjectId + '.web.app');
+      project.updatedAt = new Date().toISOString();
+      await persistProject(project);
+      addEvent(project, 'DEPLOY', 'Deployed live to Firebase Hosting: ' + project.deployUrl, 'ok');
+      sendJson(res, 200, { ok: true, deployUrl: project.deployUrl, id: project.id });
+    } catch (err) {
+      addEvent(project, 'DEPLOY', 'Firebase deploy failed: ' + safeError(err), 'err');
       sendJson(res, 500, { error: safeError(err) });
     }
     return true;
@@ -1965,9 +2659,9 @@ function injectInspectorBridge(html) {
   return html + bridge;
 }
 
-function serveProjectPreview(req, res, url) {
+async function serveProjectPreview(req, res, url) {
   const parts = url.pathname.split('/').filter(Boolean);
-  if (parts.length < 2 || parts.length > 2 || parts[0] !== 'preview' || (parts[2] && parts[2] !== 'index.html')) return false;
+  if (parts.length < 2 || parts[0] !== 'preview') return false;
   const projectId = decodeURIComponent(parts[1]);
   if (!/^[a-z0-9-]+$/i.test(projectId)) return false;
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -1975,6 +2669,31 @@ function serveProjectPreview(req, res, url) {
     res.end('method not allowed');
     return true;
   }
+  const subPath = parts.slice(2).map(p => decodeURIComponent(p)).join('/');
+  const isHtmlRequest = !subPath || subPath === 'index.html';
+
+  if (!isHtmlRequest) {
+    const appRoot = path.join(ROOT, 'builds', projectId, 'app');
+    const target = path.normalize(path.join(appRoot, subPath));
+    if (!target.startsWith(appRoot)) {
+      res.writeHead(403); res.end('forbidden');
+      return true;
+    }
+    try {
+      const data = await fs.readFile(target);
+      res.writeHead(200, {
+        'content-type': MIME[path.extname(target).toLowerCase()] || 'application/octet-stream',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff'
+      });
+      res.end(data);
+    } catch (_) {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('asset not found');
+    }
+    return true;
+  }
+
   const project = projects.get(projectId);
   const html = project && project.files ? project.files['app/index.html'] : '';
   if (!html) {
@@ -1982,11 +2701,12 @@ function serveProjectPreview(req, res, url) {
     res.end('generated app preview not found');
     return true;
   }
+  const mediaRule = imagePolicyActive() ? " data: https: 'self'" : " data: 'self'";
   res.writeHead(200, {
     'content-type': 'text/html; charset=utf-8',
     'cache-control': 'no-store',
     'x-content-type-options': 'nosniff',
-    'content-security-policy': "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " + (imagePolicyActive() ? 'img-src data: https:; media-src data: https:' : 'img-src data:; media-src data:') + "; font-src data:; connect-src 'none'"
+    'content-security-policy': "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src" + mediaRule + "; media-src" + mediaRule + "; font-src data:; connect-src 'none'"
   });
   res.end(injectInspectorBridge(html));
   return true;
@@ -2016,7 +2736,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://' + (req.headers.host || HOST));
   try {
     if (url.pathname.startsWith('/api/') && await handleApi(req, res, url)) return;
-    if (serveProjectPreview(req, res, url)) return;
+    if (await serveProjectPreview(req, res, url)) return;
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405); res.end('method not allowed'); return;
     }
