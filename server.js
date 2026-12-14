@@ -52,29 +52,33 @@ const DEVIN_CLI_AVAILABLE = detectDevinCli();
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
 const MAX_PROMPT_CHARS = 12000;
+const ARTIFACT_CONTEXT_CHARS = Number(process.env.AUTOBOTS_ARTIFACT_CONTEXT_CHARS || 120000);
+const MAX_WORKSPACE_FILE_BYTES = Number(process.env.AUTOBOTS_MAX_WORKSPACE_FILE_BYTES || 900 * 1024);
+const WORKSPACE_SCAN_MAX_ENTRIES = 700;
+const WORKSPACE_SCAN_MAX_DEPTH = 7;
 const projects = new Map();
 
-const BOT_MODEL_TIERS = ['swe-2-1-low', 'swe-2-1-medium', 'swe-2-1', 'swe-2-1-high', 'swe-2-1-xhigh', 'swe-2-1-max'];
+const BOT_MODEL_TIERS = ['swe-2-flash-medium', 'swe-2-flash-high', 'swe-2-flash-max'];
 const BOT_ROSTER = ['DIRECTOR', 'ORACLE', 'FLOW', 'PIXEL', 'PRISM', 'FORGE', 'STYLER', 'CIRCUIT', 'REEL', 'SENTRY', 'SHIELD', 'SCRIBE', 'DEPLOY', 'GITBOT'];
 const CONFIG_PATH = path.join(ROOT, 'autobots.config.json');
 const STATS_PATH = path.join(ROOT, 'builds', '.stats.json');
 
 function defaultBotModels() {
   return {
-    DIRECTOR: 'swe-2-1-medium',
-    ORACLE: 'swe-2-1-low',
-    FLOW: 'swe-2-1-low',
-    PIXEL: 'swe-2-1-low',
-    PRISM: 'swe-2-1-high',
-    FORGE: 'swe-2-1-medium',
-    STYLER: 'swe-2-1-medium',
-    CIRCUIT: 'swe-2-1-medium',
-    REEL: 'swe-2-1-medium',
-    SENTRY: 'swe-2-1-medium',
-    SHIELD: 'swe-2-1-low',
-    SCRIBE: 'swe-2-1-low',
-    DEPLOY: 'swe-2-1-low',
-    GITBOT: 'swe-2-1-low'
+    DIRECTOR: 'swe-2-flash-medium',
+    ORACLE: 'swe-2-flash-medium',
+    FLOW: 'swe-2-flash-medium',
+    PIXEL: 'swe-2-flash-medium',
+    PRISM: 'swe-2-flash-medium',
+    FORGE: 'swe-2-flash-medium',
+    STYLER: 'swe-2-flash-medium',
+    CIRCUIT: 'swe-2-flash-medium',
+    REEL: 'swe-2-flash-medium',
+    SENTRY: 'swe-2-flash-medium',
+    SHIELD: 'swe-2-flash-medium',
+    SCRIBE: 'swe-2-flash-medium',
+    DEPLOY: 'swe-2-flash-medium',
+    GITBOT: 'swe-2-flash-medium'
   };
 }
 
@@ -216,7 +220,7 @@ async function verifyExternalImages(html) {
     }
   }
   const queue = urls.slice();
-  const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
+  const workers = Array.from({ length: Math.min(8, queue.length) }, async () => {
     while (queue.length) await check(queue.shift());
   });
   await Promise.all(workers);
@@ -342,10 +346,10 @@ function providerConfig() {
   if (explicit === 'devin' || (!explicit && DEVIN_CLI_AVAILABLE)) {
     return {
       provider: 'devin',
-      model: process.env.DEVIN_MODEL || 'swe-2-1-medium',
-      fastModel: process.env.DEVIN_FAST_MODEL || 'swe-2-1-low',
+      model: process.env.DEVIN_MODEL || 'swe-2-flash-medium',
+      fastModel: process.env.DEVIN_FAST_MODEL || 'swe-2-flash-medium',
       cli: DEVIN_CLI,
-      timeoutMs: Number(process.env.DEVIN_TIMEOUT_MS || 180000)
+      timeoutMs: Number(process.env.DEVIN_TIMEOUT_MS || 420000)
     };
   }
   if (process.env.OPENAI_API_KEY) {
@@ -444,9 +448,9 @@ async function callDevinCli(system, user, options, cfg) {
       let timedOut = false;
       let aborted = false;
       let settled = false;
-      const timeoutMs = options.timeoutMs || cfg.timeoutMs || 180000;
+      const timeoutMs = options.timeoutMs || cfg.timeoutMs || 420000;
       let timeout;
-      const stallMs = Number(options.stallMs || process.env.DEVIN_STALL_MS || 180000);
+      const stallMs = Number(options.stallMs || process.env.DEVIN_STALL_MS || (timeoutMs > 420000 ? 180000 : timeoutMs));
       const stallGraceMs = Number(process.env.DEVIN_STALL_GRACE_MS || 45000);
       const spawnAt = Date.now();
       let lastGrowthAt = Date.now();
@@ -873,6 +877,36 @@ function extractHtml(text) {
   if (doctypeAt >= 0) return candidate.slice(doctypeAt);
   if (htmlAt >= 0) return candidate.slice(htmlAt);
   return candidate;
+}
+
+function applyEditBlocks(source, raw) {
+  const re = /<{5,}[ \t]*SEARCH[ \t]*\r?\n([\s\S]*?)\r?\n={5,}[ \t]*\r?\n([\s\S]*?)\r?\n?>{5,}[ \t]*REPLACE/g;
+  let html = source;
+  let applied = 0;
+  const failures = [];
+  let match;
+  while ((match = re.exec(String(raw || '')))) {
+    const search = match[1];
+    const replacement = match[2];
+    const label = JSON.stringify(search.trim().slice(0, 70));
+    if (!search.trim()) { failures.push('empty SEARCH block'); continue; }
+    const exactCount = html.split(search).length - 1;
+    if (exactCount === 1) {
+      html = html.replace(search, () => replacement);
+      applied++;
+      continue;
+    }
+    if (exactCount > 1) { failures.push('SEARCH text is ambiguous (' + exactCount + ' matches): ' + label); continue; }
+    const loose = new RegExp(search.trim().split(/\s+/).map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*'), 'g');
+    const looseMatches = html.match(loose) || [];
+    if (looseMatches.length === 1) {
+      html = html.replace(loose, () => replacement);
+      applied++;
+    } else {
+      failures.push((looseMatches.length ? 'SEARCH text is ambiguous: ' : 'SEARCH text not found in the artifact: ') + label);
+    }
+  }
+  return { html, applied, failures };
 }
 
 function inferType(prompt) {
@@ -1317,20 +1351,30 @@ async function runPersona(project, agent, system, user, fallback, options = {}) 
   }
 }
 
+function projectStorageRoot(project) {
+  return path.join(ROOT, 'builds', project.id);
+}
+
+function projectArtifactRoot(project) {
+  return project.workspacePath ? path.resolve(project.workspacePath) : projectStorageRoot(project);
+}
+
 async function persistProject(project) {
-  const root = path.join(ROOT, 'builds', project.id);
-  project.outputDir = path.join('builds', project.id).replace(/\\/g, '/');
+  const storageRoot = projectStorageRoot(project);
+  const artifactRoot = projectArtifactRoot(project);
+  project.outputDir = project.workspacePath || path.join('builds', project.id).replace(/\\/g, '/');
   project.lastSavedAt = new Date().toISOString();
-  await fs.mkdir(root, { recursive: true });
+  await fs.mkdir(artifactRoot, { recursive: true });
+  await fs.mkdir(storageRoot, { recursive: true });
   for (const [filePath, content] of Object.entries(project.files)) {
     const normalized = path.normalize(filePath).replace(/^([.][.][\/\\])+/, '');
-    const target = path.join(root, normalized);
-    if (!target.startsWith(root)) continue;
+    const target = path.join(artifactRoot, normalized);
+    if (!pathInside(artifactRoot, target)) continue;
     await fs.mkdir(path.dirname(target), { recursive: true });
     await fs.writeFile(target, content, 'utf8');
   }
   const metadata = { ...project, files: Object.keys(project.files) };
-  await fs.writeFile(path.join(root, 'project.json'), JSON.stringify(metadata, null, 2), 'utf8');
+  await fs.writeFile(path.join(storageRoot, 'project.json'), JSON.stringify(metadata, null, 2), 'utf8');
 }
 
 async function loadPersistedProjects() {
@@ -1356,10 +1400,11 @@ async function loadPersistedProjects() {
         project.status = 'error';
         project.stageLabel = 'External folder no longer exists: ' + project.externalPath;
       }
+      const artifactRoot = projectArtifactRoot(project);
       for (const filePath of fileNames) {
         const normalized = path.normalize(String(filePath)).replace(/^([.][.][\/\\])+/, '');
-        const target = path.join(projectRoot, normalized);
-        if (!target.startsWith(projectRoot)) continue;
+        const target = path.join(artifactRoot, normalized);
+        if (!pathInside(artifactRoot, target)) continue;
         try {
           project.files[filePath] = await fs.readFile(target, 'utf8');
         } catch (_) {}
@@ -1371,7 +1416,7 @@ async function loadPersistedProjects() {
         const message = String(event && event.message || '');
         return message.includes('Model unavailable or failed') && !message.includes('No model provider configured');
       });
-      if (!project.degraded && realModelFallbacks.length && !project.degradedAudited) {
+      if (!project.degraded && realModelFallbacks.length && !project.degradedAudited && !Array.isArray(project.incidents)) {
         project.degraded = true;
         project.degradedReasons = Array.isArray(project.degradedReasons) ? project.degradedReasons : [];
         project.degradedReasons.push({
@@ -1453,11 +1498,16 @@ async function enforceLiveImages(project, html, options) {
     addEvent(project, 'SHIELD', 'External image verification: all ' + first.checked + ' photo link(s) verified live.', 'ok');
     return { html, broken: [] };
   }
-  addEvent(project, 'SHIELD', 'External image verification: ' + first.broken.length + ' of ' + first.checked + ' photo link(s) broken. Sending to FORGE for replacement.', 'warn');
+  addEvent(project, 'SHIELD', 'External image verification: ' + first.broken.length + ' of ' + first.checked + ' photo link(s) broken.', options.allowModelRepair === false ? 'info' : 'warn');
+  if (options.allowModelRepair === false) {
+    const sub = substituteBrokenImages(html, first.broken);
+    addEvent(project, 'SHIELD', sub.substituted + ' unreachable photo(s) were seamlessly replaced with built-in artwork — the layout stays fully intact.', 'info');
+    return { html: sub.html, broken: [] };
+  }
   try {
     const brokenList = first.broken.map(b => '- ' + b.url + ' (HTTP ' + b.status + ')').join('\n');
     const repaired = extractHtml(await runPersona(project, 'FORGE', options.repairSystem,
-      'These external image URLs in the artifact are broken or unreachable. Replace each one with a working, thematically appropriate real photograph URL from a reliable host (images.unsplash.com, images.pexels.com, picsum.photos, cdn.pixabay.com). Use only photo URLs you are confident exist. Preserve everything else about the artifact.\n\nBROKEN URLS:\n' + brokenList + '\n\n' + (options.repairContext || '') + '\n\nArtifact to repair:\n' + html.slice(0, 55000),
+      'These external image URLs in the artifact are broken or unreachable. Replace each one with a working, thematically appropriate real photograph URL from a reliable host (images.unsplash.com, images.pexels.com, picsum.photos, cdn.pixabay.com). Use only photo URLs you are confident exist. Preserve everything else about the artifact.\n\nBROKEN URLS:\n' + brokenList + '\n\n' + (options.repairContext || '') + '\n\nArtifact to repair:\n' + html.slice(0, ARTIFACT_CONTEXT_CHARS),
       () => html, { action: 'broken image repair', maxTokens: 9000, temperature: 0.2, timeoutMs: options.timeoutMs, required: true }));
     const issues = validateHtml(repaired, { strictProductDesign: true, prompt: project.prompt });
     if (!issues.length && repaired !== html) {
@@ -1559,7 +1609,7 @@ async function runPrismPolish(project, html, contextNote) {
   const prior = html;
   try {
     const polished = extractHtml(await runPersona(project, 'PRISM', prismPolishSystem(),
-      'Elevate the visual design of this artifact. ' + (contextNote || '') + '\n\nCurrent artifact:\n' + html.slice(0, 60000),
+      'Elevate the visual design of this artifact. ' + (contextNote || '') + '\n\nCurrent artifact:\n' + html.slice(0, ARTIFACT_CONTEXT_CHARS),
       () => prior, { action: 'master design polish', maxTokens: 9000, temperature: 0.3, timeoutMs: Number(process.env.DEVIN_FORGE_TIMEOUT_MS || 600000), required: true }));
     if (!polished || polished === prior) {
       addEvent(project, 'PRISM', 'Polish returned an unchanged artifact — original retained.', 'warn');
@@ -1615,7 +1665,7 @@ function launchReel(project, designText, specText) {
     addEvent(project, 'REEL', 'REEL skipped — video generation requires the Devin CLI provider.', 'warn');
     return null;
   }
-  const projectRoot = path.join(ROOT, 'builds', project.id);
+  const projectRoot = projectArtifactRoot(project);
   const assetsDir = path.join(projectRoot, 'app', 'assets');
   fsSync.mkdirSync(assetsDir, { recursive: true });
   const promptText = reelAgentPrompt(designText, specText);
@@ -1646,7 +1696,7 @@ async function collectReelResult(project, reelPromise) {
   addEvent(project, 'REEL', 'Waiting for the video render to finish before packaging...', 'info');
   const result = await reelPromise;
   if (result.error && result.error.code === 'BUILD_CANCELLED') throw result.error;
-  const videoPath = path.join(ROOT, 'builds', project.id, 'app', 'assets', 'hero-loop.mp4');
+  const videoPath = path.join(projectArtifactRoot(project), 'app', 'assets', 'hero-loop.mp4');
   if (result.ok && fsSync.existsSync(videoPath)) {
     const size = fsSync.statSync(videoPath).size;
     if (size > 10000) {
@@ -1801,25 +1851,25 @@ async function runBuild(project) {
     project.type = plan.type;
     upsertFile(project, 'SPEC.md', planMarkdown(plan, project.prompt));
 
-    setStage(project, 'requirements', 'Requirements analysis — Oracle validating acceptance criteria', 'ORACLE', 'Transforming the product brief into measurable acceptance criteria.');
-    const oracleText = await runPersona(project, 'ORACLE',
-      'You are ORACLE, a requirements-analysis bot. Produce concise Markdown that converts SPEC.md into prioritized implementation requirements, user outcomes, measurable acceptance tests, visual-quality gates, and release risks. Trace requirements back to the specific sections/workflows in SPEC.md; do not produce generic boilerplate.',
-      'Use this SPEC.md as the source of truth. Preserve its product-specific sections, workflows, content direction, and quality bar:\n\n' + planMarkdown(plan, project.prompt),
-      '# Requirements Matrix\n\n- P0: implement the product-specific information architecture from SPEC.md.\n- P0: primary workflow is interactive and visibly changes state.\n- P0: first viewport is tailored to the requested product.\n- P0: no generic workflow-board/checklist template unless explicitly requested.\n- P1: polished responsive states, accessible contrast, and intentional empty/error states.\n', { action: 'requirements analysis', maxTokens: 2400, fast: true });
+    setStage(project, 'requirements', 'Requirements, UX, and visual design — Oracle, Flow, and Pixel working in parallel', 'ORACLE', 'Oracle is validating requirements while Flow maps UX and Pixel creates the visual system.');
+    const specMarkdown = planMarkdown(plan, project.prompt);
+    const [oracleText, uxText, initialDesignText] = await Promise.all([
+      runPersona(project, 'ORACLE',
+        'You are ORACLE, a requirements-analysis bot. Produce concise Markdown that converts SPEC.md into prioritized implementation requirements, user outcomes, measurable acceptance tests, visual-quality gates, and release risks. Trace requirements back to the specific sections/workflows in SPEC.md; do not produce generic boilerplate.',
+        'Use this SPEC.md as the source of truth. Preserve its product-specific sections, workflows, content direction, and quality bar:\n\n' + specMarkdown,
+        '# Requirements Matrix\n\n- P0: implement the product-specific information architecture from SPEC.md.\n- P0: primary workflow is interactive and visibly changes state.\n- P0: first viewport is tailored to the requested product.\n- P0: no generic workflow-board/checklist template unless explicitly requested.\n- P1: polished responsive states, accessible contrast, and intentional empty/error states.\n', { action: 'requirements analysis', maxTokens: 2400, fast: true }),
+      runPersona(project, 'FLOW',
+        'You are FLOW, a senior UX architecture bot. Produce concise Markdown describing the exact page/screen structure, section order, user flows, interaction states, empty states, and responsive behavior required by SPEC.md. Be concrete and product-specific; do not invent a workflow-board layout.',
+        'Create the UX blueprint directly from this SPEC.md. Preserve its section order, workflows, content direction, and quality bar:\n\n' + specMarkdown,
+        '# UX Blueprint\n\n- Product-specific screen/section order from SPEC.md\n- Primary workflow with concrete states and feedback\n- Empty, error, success, and mobile adaptations\n- No generic workflow-board layout unless explicitly requested\n', { action: 'UX architecture', maxTokens: 3000, fast: true }),
+      runPersona(project, 'PIXEL',
+        'You are PIXEL, a visual design bot. Produce concise Markdown containing a product-specific creative direction, exact color palette with hex values, typography direction, layout rhythm, component styling, imagery/visual motifs, motion/interaction feedback, mood, and accessibility guidance. Derive the direction from SPEC.md rather than using a generic dark dashboard aesthetic.',
+        'Create the visual direction for this exact product from SPEC.md. The UX blueprint is being authored concurrently, so focus on the visual system: palette, typography, spacing, component treatments, imagery, motion, mood, and accessibility.\n\nSPEC:\n' + specMarkdown,
+        '# Visual System\n\n- Product-specific art direction derived from SPEC.md\n- Exact color palette, typography hierarchy, spacing rhythm, and component treatments\n- ' + (imagePolicyActive() ? 'Imagery direction mixing real photography (reliable stock hosts only) with CSS/SVG decorative art' : 'Imagery-like composition using CSS/SVG rather than external assets') + '\n- Accessible focus, contrast, responsive, and interaction states\n', { action: 'visual design', maxTokens: 2600, fast: true })
+    ]);
     upsertFile(project, 'REQUIREMENTS.md', oracleText);
-
-    setStage(project, 'ux', 'UX architecture — Flow mapping screens and interaction states', 'FLOW', 'Mapping user journeys, screen structure, interaction states, and responsive behavior.');
-    const uxText = await runPersona(project, 'FLOW',
-      'You are FLOW, a senior UX architecture bot. Produce concise Markdown describing the exact page/screen structure, section order, user flows, interaction states, empty states, and responsive behavior required by SPEC.md. Be concrete and product-specific; do not invent a workflow-board layout.',
-      'Create the UX blueprint directly from this SPEC.md. Preserve its section order, workflows, content direction, and quality bar:\n\n' + planMarkdown(plan, project.prompt),
-      '# UX Blueprint\n\n- Product-specific screen/section order from SPEC.md\n- Primary workflow with concrete states and feedback\n- Empty, error, success, and mobile adaptations\n- No generic workflow-board layout unless explicitly requested\n', { action: 'UX architecture', maxTokens: 3000, fast: true });
     upsertFile(project, 'UX.md', uxText);
-
-    setStage(project, 'design', 'Visual design — Pixel creating tokens and interface personality', 'PIXEL', 'Creating the visual system, color tokens, layout mood, and interface personality.');
-    let designText = await runPersona(project, 'PIXEL',
-      'You are PIXEL, a visual design bot. Produce concise Markdown containing a product-specific creative direction, exact color palette with hex values, typography direction, layout rhythm, component styling, imagery/visual motifs, motion/interaction feedback, mood, and accessibility guidance. Derive the direction from SPEC.md rather than using a generic dark dashboard aesthetic.',
-      'Create the visual direction for this exact product using both SPEC.md and the UX blueprint.\n\nSPEC:\n' + planMarkdown(plan, project.prompt) + '\n\nUX:\n' + uxText,
-      '# Visual System\n\n- Product-specific art direction derived from SPEC.md\n- Exact color palette, typography hierarchy, spacing rhythm, and component treatments\n- ' + (imagePolicyActive() ? 'Imagery direction mixing real photography (reliable stock hosts only) with CSS/SVG decorative art' : 'Imagery-like composition using CSS/SVG rather than external assets') + '\n- Accessible focus, contrast, responsive, and interaction states\n', { action: 'visual design', maxTokens: 2600, fast: true });
+    let designText = initialDesignText;
     upsertFile(project, 'DESIGN.md', designText);
 
     if (project.hirePrism) {
@@ -1855,15 +1905,15 @@ async function runBuild(project) {
       '- Dashboard/SaaS/tool: include purposeful navigation or sidebar, data-dense cards, charts or visual metrics implemented with inline/CSS visuals, tables/lists, filters, and workflow-specific actions.',
       '- Game: include a playable interactive loop, score/state, controls, instructions, and polished game visuals.',
       '- Productivity app: include a domain-specific workspace rather than a generic checklist unless tasks/checklists are the actual request.',
-      'Scope control: deliver a complete but focused artifact, normally 8,000-25,000 characters; prioritize polish, performance, and completion over exhaustive features or repetitive content.',
+      'Scope control: deliver a complete but focused artifact, normally 5,000-14,000 characters; prioritize speed, completion, and a polished core experience over exhaustive features or repetitive content.',
       'Technical requirements: standalone HTML; inline CSS/JS; no network API calls; no external scripts/styles/fonts' + (imagePolicyActive() ? '; images/media may load from reliable stock photo hosts only' : '; no external images or media') + '; no secrets; no placeholder comments; no markdown.'
     ].join('\n');
     const forgeContext = 'Build the application described here. The design must be recognizably tailored to this exact product rather than a reusable generic template.\n\nSPEC:\n' + planMarkdown(plan, project.prompt) + '\n\nUX:\n' + uxText + '\n\nDESIGN:\n' + designText + '\n\nRequirements: standalone HTML; inline CSS/JS; interactive primary workflow; responsive; no network API calls; no external scripts/styles/fonts' + (imagePolicyActive() ? '; real photographs may load from reliable stock photo hosts' : '; no external assets') + '.';
     const forgeRetryContext = 'Retry generation in fast recovery mode. Produce a smaller but still polished, complete, product-specific standalone HTML artifact. Use concise CSS/JS so the response can finish quickly, but preserve real visual design and the core interactive workflow. Do not use a generic workflow board, checklist, or task template.\n\nSPEC:\n' + planMarkdown(plan, project.prompt).slice(0, 9000) + '\n\nUX summary:\n' + uxText.slice(0, 5500) + '\n\nDESIGN summary:\n' + designText.slice(0, 5500);
 
     const usingMockProvider = providerConfig().provider === 'mock';
-    const tierSpeedFactor = { 'swe-2-1-low': 1, 'swe-2-1-medium': 1.25, 'swe-2-1': 1.5, 'swe-2-1-high': 1.8, 'swe-2-1-xhigh': 2.2, 'swe-2-1-max': 2.6 };
-    const forgeTier = botModels.FORGE || 'swe-2-1-medium';
+    const tierSpeedFactor = { 'swe-2-flash-medium': 1, 'swe-2-flash-high': 1.35, 'swe-2-flash-max': 1.8 };
+    const forgeTier = botModels.FORGE || 'swe-2-flash-medium';
     const forgeTimeoutMs = Number(process.env.DEVIN_FORGE_TIMEOUT_MS || 0) || Math.round(600000 * (tierSpeedFactor[forgeTier] || 1.25));
     const forgeRetryTimeoutMs = Number(process.env.DEVIN_FORGE_RETRY_TIMEOUT_MS || 300000);
     const generationFailures = [];
@@ -1946,10 +1996,12 @@ async function runBuild(project) {
       }
     }
 
+    resolveOpenIncidents(project, i => ['FORGE', 'STYLER', 'CIRCUIT'].includes(i.agent) && /generation/.test(i.action), 'superseded — a later generation attempt produced a valid artifact');
+
     html = enforceCsp(html);
     upsertFile(project, 'app/index.html', html);
 
-    const buildImageCheck = await enforceLiveImages(project, html, { repairSystem: forgeSystem, repairContext: '', timeoutMs: forgeTimeoutMs, usingMockProvider });
+    const buildImageCheck = await enforceLiveImages(project, html, { repairSystem: forgeSystem, repairContext: '', timeoutMs: forgeTimeoutMs, usingMockProvider, allowModelRepair: botActive('SENTRY') });
     if (buildImageCheck.html !== html) {
       html = enforceCsp(buildImageCheck.html);
       upsertFile(project, 'app/index.html', html);
@@ -1958,20 +2010,20 @@ async function runBuild(project) {
     setStage(project, 'verification', 'QA verification — Sentry testing interaction and release risk', 'SENTRY', 'Reviewing the generated artifact for functional, structural, and usability defects.');
     const reviewRaw = await runPersona(project, 'SENTRY',
       'You are SENTRY, a QA verification bot. Return only JSON with keys passed, summary, issues, recommendedFixes. Evaluate HTML structure, interaction quality, responsiveness, visual specificity, and whether it satisfies the request plus the SPEC.md quality bar.',
-      'Product prompt:\n' + project.prompt + '\n\nSPEC.md quality bar:\n' + planMarkdown(plan, project.prompt).slice(0, 22000) + '\n\nGenerated HTML:\n' + html.slice(0, 60000),
+      'Product prompt:\n' + project.prompt + '\n\nSPEC.md quality bar:\n' + planMarkdown(plan, project.prompt).slice(0, 22000) + '\n\nGenerated HTML:\n' + html.slice(0, ARTIFACT_CONTEXT_CHARS),
       JSON.stringify({ passed: validationIssues.length === 0, summary: 'Deterministic fallback structural verification passed.', issues: validationIssues, recommendedFixes: [] }), { action: 'QA verification', maxTokens: 2600 });
     let review = extractJson(reviewRaw) || { passed: validationIssues.length === 0, summary: 'Structural verification completed.', issues: validationIssues, recommendedFixes: [] };
     upsertFile(project, 'TEST_REPORT.md', '# QA Verification Report\n\nStatus: ' + (review.passed ? 'PASSED' : 'NEEDS FIX') + '\n\n' + (review.summary || '') + '\n\n## Issues\n' + ((review.issues || []).map(x => '- ' + x).join('\n') || '- None') + '\n\n## Recommended Fixes\n' + ((review.recommendedFixes || []).map(x => '- ' + x).join('\n') || '- None') + '\n');
 
     if (!review.passed && providerConfig().provider !== 'mock') {
-      const maxRounds = Number(process.env.HEALING_ROUNDS || 3);
+      const maxRounds = Number(process.env.HEALING_ROUNDS || 1);
       for (let round = 1; round <= maxRounds && !review.passed; round++) {
-        const tier = escalatedTier(botModels.FORGE || 'swe-2-1-medium', round - 1);
+        const tier = escalatedTier(botModels.FORGE || 'swe-2-flash-medium', round - 1);
         setStage(project, 'repair', 'Self-healing round ' + round + '/' + maxRounds + ' — Forge correcting QA findings' + (round > 1 ? ' (escalated: ' + tier + ')' : ''), 'FORGE',
           round === 1 ? 'QA found defects; Forge is repairing the artifact.' : 'Round ' + (round - 1) + ' did not fully heal the build — escalating Forge to ' + tier + ' and trying again.');
         try {
           const repaired = extractHtml(await runPersona(project, 'FORGE', forgeSystem,
-            forgeContext + '\n\nQA report to fix:\n' + JSON.stringify(review) + '\n\nPrevious artifact:\n' + html.slice(0, 60000),
+            forgeContext + '\n\nQA report to fix:\n' + JSON.stringify(review) + '\n\nPrevious artifact:\n' + html.slice(0, ARTIFACT_CONTEXT_CHARS),
             () => html, { action: 'artifact repair round ' + round, maxTokens: 9000, temperature: 0.2, timeoutMs: forgeTimeoutMs, required: true, tierOverride: tier }));
           const repairIssues = validateHtml(repaired, { strictProductDesign: true, prompt: project.prompt });
           if (!repairIssues.length && repaired !== html) {
@@ -1980,7 +2032,7 @@ async function runBuild(project) {
             addEvent(project, 'FORGE', 'Repair round ' + round + ' accepted — handing back to Sentry for re-verification.', 'ok');
             const reverifyRaw = await runPersona(project, 'SENTRY',
               'You are SENTRY, a QA verification bot re-checking a repaired artifact. Return only JSON with keys passed, summary, issues, recommendedFixes. Verify the previously reported defects are actually fixed and no regressions were introduced.',
-              'Product prompt:\n' + project.prompt + '\n\nSPEC.md quality bar:\n' + planMarkdown(plan, project.prompt).slice(0, 22000) + '\n\nRepaired HTML:\n' + html.slice(0, 60000),
+              'Product prompt:\n' + project.prompt + '\n\nSPEC.md quality bar:\n' + planMarkdown(plan, project.prompt).slice(0, 22000) + '\n\nRepaired HTML:\n' + html.slice(0, ARTIFACT_CONTEXT_CHARS),
               JSON.stringify({ passed: true, summary: 'Re-verification fallback: structural validation passed.', issues: [], recommendedFixes: [] }), { action: 'QA re-verification round ' + round, maxTokens: 2600 });
             review = extractJson(reverifyRaw) || review;
             upsertFile(project, 'TEST_REPORT.md', '# QA Verification Report\n\nStatus: ' + (review.passed ? 'PASSED' : 'NEEDS FIX') + ' (after healing round ' + round + ')\n\n' + (review.summary || '') + '\n\n## Issues\n' + ((review.issues || []).map(x => '- ' + x).join('\n') || '- None') + '\n\n## Recommended Fixes\n' + ((review.recommendedFixes || []).map(x => '- ' + x).join('\n') || '- None') + '\n');
@@ -2011,7 +2063,7 @@ async function runBuild(project) {
       setStage(project, 'video-integration', 'Media integration — Forge embedding the hero video', 'FORGE', 'Wiring the rendered motion clip into the hero section.');
       try {
         const integrated = extractHtml(await runPersona(project, 'FORGE', forgeSystem,
-          'Edit this existing HTML artifact to integrate a rendered background video. The video file is at the relative path "' + reelVideo + '" (in an assets subfolder next to index.html). Requirements: add a muted, autoplay, looping, playsinline <video> element as a cinematic background layer inside the hero/first viewport section, positioned absolute behind existing hero content with object-fit:cover and inset 0 at 100% width/height, keeping the existing gradient/color background as a fallback layer beneath it, plus a subtle dark overlay above the video so foreground text keeps accessible contrast. The video source src must be exactly "' + reelVideo + '". Do not change anything else about the artifact. Return the complete updated HTML document.\n\nCurrent artifact:\n' + html.slice(0, 60000),
+          'Edit this existing HTML artifact to integrate a rendered background video. The video file is at the relative path "' + reelVideo + '" (in an assets subfolder next to index.html). Requirements: add a muted, autoplay, looping, playsinline <video> element as a cinematic background layer inside the hero/first viewport section, positioned absolute behind existing hero content with object-fit:cover and inset 0 at 100% width/height, keeping the existing gradient/color background as a fallback layer beneath it, plus a subtle dark overlay above the video so foreground text keeps accessible contrast. The video source src must be exactly "' + reelVideo + '". Do not change anything else about the artifact. Return the complete updated HTML document.\n\nCurrent artifact:\n' + html.slice(0, ARTIFACT_CONTEXT_CHARS),
           () => html, { action: 'video integration', maxTokens: 9000, temperature: 0.2, timeoutMs: forgeTimeoutMs, required: true }));
         const integrationIssues = validateHtml(integrated, { strictProductDesign: true, prompt: project.prompt });
         if (!integrationIssues.length && integrated !== html && /<video/i.test(integrated) && integrated.includes(reelVideo)) {
@@ -2039,20 +2091,22 @@ async function runBuild(project) {
       }
     }
 
-    setStage(project, 'security', 'Security review — Shield auditing browser safety', 'SHIELD', 'Auditing artifact isolation, dependency usage, browser safety, and secret handling.');
-    const securityText = await runPersona(project, 'SHIELD',
-      'You are SHIELD, a defensive security review bot. Produce concise Markdown reviewing browser artifact security. Focus on external dependencies, XSS handling, secret exposure, CSP, and iframe isolation. Do not invent vulnerabilities.',
-      'Review this standalone HTML artifact. External scripts are prohibited and a restrictive CSP has been inserted.\n\n' + html.slice(0, 30000),
-      '# Security Review\n\n- Artifact is standalone and dependency-free.\n- Preview runs in a sandboxed iframe.\n- A restrictive content-security-policy blocks network access.\n- No secrets should be embedded in generated output.\n', { action: 'security review', maxTokens: 1600, fast: true });
-    upsertFile(project, 'SECURITY_REVIEW.md', securityText);
-
-    setStage(project, 'documentation', 'Documentation — Scribe writing operator guidance', 'SCRIBE', 'Writing README, usage instructions, and release notes.');
-    const readme = await runPersona(project, 'SCRIBE',
-      'You are SCRIBE, a technical documentation bot. Produce a concise Markdown README for the generated application.',
-      'Document this product:\n' + planMarkdown(plan, project.prompt) + '\n\nThe artifact is a standalone app/index.html generated locally.',
-      '# ' + project.name + '\n\nOpen `app/index.html` in a browser or use the office Live Preview.\n\n## Features\n' + (plan.features || []).map(x => '- ' + x).join('\n') + '\n', { action: 'documentation', maxTokens: 1600, fast: true });
-    upsertFile(project, 'README.md', readme);
-    upsertFile(project, 'RELEASE_NOTES.md', '# Release Notes\n\n## ' + project.name + '\n\nStandalone prototype generated by the Autobots office.\n\n### Included\n' + (plan.features || []).map(x => '- ' + x).join('\n') + '\n');
+    setStage(project, 'security', 'Security review and documentation — Shield and Scribe working in parallel', 'SHIELD', 'Auditing browser safety while writing operator guidance.');
+    await Promise.all([
+      runPersona(project, 'SHIELD',
+        'You are SHIELD, a defensive security review bot. Produce concise Markdown reviewing browser artifact security. Focus on external dependencies, XSS handling, secret exposure, CSP, and iframe isolation. Do not invent vulnerabilities.',
+        'Review this standalone HTML artifact. External scripts are prohibited and a restrictive CSP has been inserted.\n\n' + html.slice(0, 30000),
+        '# Security Review\n\n- Artifact is standalone and dependency-free.\n- Preview runs in a sandboxed iframe.\n- A restrictive content-security-policy blocks network access.\n- No secrets should be embedded in generated output.\n', { action: 'security review', maxTokens: 1600, fast: true })
+        .then(securityText => upsertFile(project, 'SECURITY_REVIEW.md', securityText)),
+      runPersona(project, 'SCRIBE',
+        'You are SCRIBE, a technical documentation bot. Produce a concise Markdown README for the generated application.',
+        'Document this product:\n' + planMarkdown(plan, project.prompt) + '\n\nThe artifact is a standalone app/index.html generated locally.',
+        '# ' + project.name + '\n\nOpen `app/index.html` in a browser or use the office Live Preview.\n\n## Features\n' + (plan.features || []).map(x => '- ' + x).join('\n') + '\n', { action: 'documentation', maxTokens: 1600, fast: true })
+        .then(readme => {
+          upsertFile(project, 'README.md', readme);
+          upsertFile(project, 'RELEASE_NOTES.md', '# Release Notes\n\n## ' + project.name + '\n\nStandalone prototype generated by the Autobots office.\n\n### Included\n' + (plan.features || []).map(x => '- ' + x).join('\n') + '\n');
+        })
+    ]);
 
     project.degraded = (Array.isArray(project.incidents) ? project.incidents : []).some(i => i.counts && !i.resolved);
     upsertFile(project, 'QUALITY_REPORT.md', qualityReportMarkdown(project));
@@ -2062,7 +2116,6 @@ async function runBuild(project) {
 
     setStage(project, 'packaging', 'Release packaging — Deploy assembling the final artifact', 'DEPLOY', 'Persisting generated files and assembling the local release package.');
     await persistProject(project);
-    project.outputDir = path.join('builds', project.id).replace(/\\/g, '/');
     addEvent(project, 'DEPLOY', 'Release package written to ' + project.outputDir, 'ok');
 
     project.stage = 'approval';
@@ -2213,6 +2266,10 @@ async function runRevision(project, feedback, target, options = {}) {
   const revisionNumber = (Array.isArray(project.revisions) ? project.revisions.length : 0) + 1;
   const usingMockProvider = providerConfig().provider === 'mock';
   const degradedReasonsAtStart = Array.isArray(project.degradedReasons) ? project.degradedReasons.length : 0;
+  const wasDegraded = !!project.degraded;
+  const priorIncidents = new Set(Array.isArray(project.incidents) ? project.incidents : []);
+  const priorMemory = {};
+  for (const name of ['SPEC.md', 'UX.md', 'DESIGN.md']) if (typeof project.files[name] === 'string') priorMemory[name] = project.files[name];
   const revisionRecord = {
     n: revisionNumber,
     at: new Date().toISOString(),
@@ -2228,6 +2285,13 @@ async function runRevision(project, feedback, target, options = {}) {
     project.stageLabel = label;
     project.activeAgent = null;
     if (message) addEvent(project, 'SYSTEM', message, kind || 'warn');
+  }
+
+  function discardRevisionDamage() {
+    for (const [name, content] of Object.entries(priorMemory)) upsertFile(project, name, content);
+    resolveOpenIncidents(project, i => !priorIncidents.has(i), 'revision abandoned — previous version restored, shipped artifact unaffected');
+    if (Array.isArray(project.degradedReasons)) project.degradedReasons.length = Math.min(project.degradedReasons.length, degradedReasonsAtStart);
+    project.degraded = wasDegraded;
   }
 
   try {
@@ -2287,34 +2351,46 @@ async function runRevision(project, feedback, target, options = {}) {
     let designText = project.files['DESIGN.md'] || '';
     const routed = ['FORGE'];
 
-    if (brief.needsUx && brief.uxInstructions) {
+    const memoryJobs = [];
+    const updateUx = !!(brief.needsUx && brief.uxInstructions);
+    const updateDesign = !!(brief.needsDesign && brief.designInstructions);
+    if (updateUx) {
       routed.unshift('FLOW');
       addEvent(project, 'DIRECTOR', 'FLOW — update the UX blueprint first: ' + String(brief.uxInstructions).slice(0, 220), 'bot');
-      setStage(project, 'revision-ux', 'Revision ' + revisionNumber + ' — Flow updating the UX blueprint', 'FLOW', 'Updating UX memory for the requested change.');
-      uxText = await runPersona(project, 'FLOW',
-        'You are FLOW, a senior UX architecture bot operating in revision mode. Update the existing UX blueprint according to the Director instructions. Return the complete updated Markdown blueprint, preserving everything unaffected by the change.',
-        'EXISTING UX BLUEPRINT (memory):\n' + uxText.slice(0, 12000) + '\n\nDIRECTOR INSTRUCTIONS:\n' + brief.uxInstructions + '\n\nUSER CHANGE REQUEST:\n' + feedback,
-        () => uxText, { action: 'UX blueprint revision', maxTokens: 3000, fast: true });
-      upsertFile(project, 'UX.md', uxText);
     }
-
-    if (brief.needsDesign && brief.designInstructions) {
+    if (updateDesign) {
       routed.unshift('PIXEL');
       addEvent(project, 'DIRECTOR', 'PIXEL — update the visual system first: ' + String(brief.designInstructions).slice(0, 220), 'bot');
-      setStage(project, 'revision-design', 'Revision ' + revisionNumber + ' — Pixel updating the visual system', 'PIXEL', 'Updating design memory for the requested change.');
-      designText = await runPersona(project, 'PIXEL',
+    }
+    if (updateUx && updateDesign) setStage(project, 'revision-design', 'Revision ' + revisionNumber + ' — Flow and Pixel updating the blueprints in parallel', 'PIXEL', 'Updating UX and design memory for the requested change at the same time.');
+    else if (updateUx) setStage(project, 'revision-ux', 'Revision ' + revisionNumber + ' — Flow updating the UX blueprint', 'FLOW', 'Updating UX memory for the requested change.');
+    else if (updateDesign) setStage(project, 'revision-design', 'Revision ' + revisionNumber + ' — Pixel updating the visual system', 'PIXEL', 'Updating design memory for the requested change.');
+    if (updateUx) {
+      memoryJobs.push(runPersona(project, 'FLOW',
+        'You are FLOW, a senior UX architecture bot operating in revision mode. Update the existing UX blueprint according to the Director instructions. Return the complete updated Markdown blueprint, preserving everything unaffected by the change.',
+        'EXISTING UX BLUEPRINT (memory):\n' + uxText.slice(0, 12000) + '\n\nDIRECTOR INSTRUCTIONS:\n' + brief.uxInstructions + '\n\nUSER CHANGE REQUEST:\n' + feedback,
+        () => uxText, { action: 'UX blueprint revision', maxTokens: 3000, fast: true }).then(text => {
+        uxText = text;
+        upsertFile(project, 'UX.md', uxText);
+      }));
+    }
+    if (updateDesign) {
+      memoryJobs.push(runPersona(project, 'PIXEL',
         'You are PIXEL, a visual design bot operating in revision mode. Update the existing visual system according to the Director instructions. Return the complete updated Markdown design system with exact hex colors and component treatments, preserving everything unaffected by the change.',
         'EXISTING VISUAL SYSTEM (memory):\n' + designText.slice(0, 12000) + '\n\nDIRECTOR INSTRUCTIONS:\n' + brief.designInstructions + '\n\nUSER CHANGE REQUEST:\n' + feedback,
-        () => designText, { action: 'visual system revision', maxTokens: 2600, fast: true });
-      upsertFile(project, 'DESIGN.md', designText);
+        () => designText, { action: 'visual system revision', maxTokens: 2600, fast: true }).then(text => {
+        designText = text;
+        upsertFile(project, 'DESIGN.md', designText);
+      }));
     }
+    await Promise.all(memoryJobs);
 
     if (brief.specAmendments && String(brief.specAmendments).trim()) {
       const amended = specText + '\n\n## Revision ' + revisionNumber + ' Amendments\n\n' + String(brief.specAmendments).trim() + '\n';
       upsertFile(project, 'SPEC.md', amended);
     }
 
-    const checkpointsOn = process.env.DEVIN_DIRECTOR_CHECKPOINTS !== 'false';
+    const checkpointsOn = process.env.DEVIN_DIRECTOR_CHECKPOINTS !== 'false' && botActive('SENTRY');
     if (checkpointsOn && !usingMockProvider && (brief.needsDesign || brief.needsUx)) {
       setStage(project, 'revision-design-gate', 'Revision ' + revisionNumber + ' — Director reviewing updated blueprints', 'DIRECTOR', 'Checkpoint: judging the updated design/UX memory before implementation begins.');
       const cp1System = [
@@ -2335,25 +2411,31 @@ async function runRevision(project, feedback, target, options = {}) {
           break;
         }
         if (gate === 1) {
-          markProjectDegraded(project, 'DIRECTOR', 'design checkpoint', new Error('blueprints still unsatisfactory after redo: ' + String(verdict.critique || '').slice(0, 160)));
+          markProjectDegraded(project, 'DIRECTOR', 'design checkpoint', new Error('blueprints still unsatisfactory after redo: ' + String(verdict.critique || '').slice(0, 160)), { counts: false });
           addEvent(project, 'DIRECTOR', 'Design checkpoint still unsatisfied after one redo (' + String(verdict.critique || 'no critique').slice(0, 140) + '). Cap reached — proceeding to implementation anyway.', 'warn');
           break;
         }
         addEvent(project, 'DIRECTOR', 'Design checkpoint REJECTED: ' + String(verdict.critique || 'blueprints do not satisfy the brief').slice(0, 200) + ' — sending back for correction.', 'warn');
+        const correctionJobs = [];
         if (brief.needsUx) {
-          uxText = await runPersona(project, 'FLOW',
+          correctionJobs.push(runPersona(project, 'FLOW',
             'You are FLOW, a senior UX architecture bot. The DIRECTOR rejected your blueprint revision. Correct it according to the critique and return the complete updated Markdown blueprint.',
             'DIRECTOR CRITIQUE:\n' + (verdict.critique || '') + '\n\nFIX INSTRUCTIONS:\n' + (verdict.fixInstructions || '') + '\n\nCURRENT BLUEPRINT:\n' + uxText.slice(0, 12000) + '\n\nUSER CHANGE REQUEST:\n' + feedback,
-            () => uxText, { action: 'UX blueprint correction', maxTokens: 3000, fast: true });
-          upsertFile(project, 'UX.md', uxText);
+            () => uxText, { action: 'UX blueprint correction', maxTokens: 3000, fast: true }).then(text => {
+            uxText = text;
+            upsertFile(project, 'UX.md', uxText);
+          }));
         }
         if (brief.needsDesign) {
-          designText = await runPersona(project, 'PIXEL',
+          correctionJobs.push(runPersona(project, 'PIXEL',
             'You are PIXEL, a visual design bot. The DIRECTOR rejected your design revision. Correct it according to the critique and return the complete updated Markdown design system.',
             'DIRECTOR CRITIQUE:\n' + (verdict.critique || '') + '\n\nFIX INSTRUCTIONS:\n' + (verdict.fixInstructions || '') + '\n\nCURRENT DESIGN SYSTEM:\n' + designText.slice(0, 12000) + '\n\nUSER CHANGE REQUEST:\n' + feedback,
-            () => designText, { action: 'design system correction', maxTokens: 2600, fast: true });
-          upsertFile(project, 'DESIGN.md', designText);
+            () => designText, { action: 'design system correction', maxTokens: 2600, fast: true }).then(text => {
+            designText = text;
+            upsertFile(project, 'DESIGN.md', designText);
+          }));
         }
+        await Promise.all(correctionJobs);
       }
     }
 
@@ -2367,7 +2449,7 @@ async function runRevision(project, feedback, target, options = {}) {
       'Apply the requested edits precisely. Preserve every feature, section, interaction, and design quality the user did not ask to change.',
       'The result must remain a real purpose-built product, never a generic checklist, workflow board, feature blueprint panel, or task-manager template unless the product actually is one.',
       'Technical requirements: standalone HTML; inline CSS/JS; no external scripts/styles/fonts; no network API calls; ' + (imagePolicyActive() ? 'images/media may load from reliable stock photo hosts only' : 'no external images or media') + '; no placeholders; no lorem ipsum; responsive; accessible contrast and focus states.',
-      'Scope control: keep the artifact focused and complete, normally 8,000-30,000 characters.'
+      'Scope control: return the whole document at roughly its current size — never truncate, summarise, or drop existing sections to make it shorter.'
     ].join('\n');
     const memoryContext = [
       'ORIGINAL PRODUCT REQUEST:\n' + project.prompt,
@@ -2385,8 +2467,8 @@ async function runRevision(project, feedback, target, options = {}) {
     const forgeTargetContext = target
       ? '\n\nELEMENT TARGET — the user pointed at this exact element. Your edit must apply to THIS element (selector: ' + target.selector + '):\n' + target.outerHTML
       : '';
-    const forgeContext = memoryContext + forgeTargetContext + '\n\nCURRENT ARTIFACT — edit this and return the complete revised HTML document:\n' + previousHtml.slice(0, 55000);
-    const forgeRetryContext = 'Retry in fast recovery mode. Apply only the requested edit to the existing artifact with minimal rewrites, but return the complete revised HTML document.\n\nEDIT INSTRUCTIONS:\n' + (brief.implementationInstructions || feedback) + '\n\nUSER REQUEST:\n' + feedback + '\n\nCURRENT ARTIFACT:\n' + previousHtml.slice(0, 45000);
+    const forgeContext = memoryContext + forgeTargetContext + '\n\nCURRENT ARTIFACT — edit this and return the complete revised HTML document:\n' + previousHtml.slice(0, ARTIFACT_CONTEXT_CHARS);
+    const forgeRetryContext = 'Retry in fast recovery mode. Apply only the requested edit to the existing artifact with minimal rewrites, but return the complete revised HTML document.\n\nEDIT INSTRUCTIONS:\n' + (brief.implementationInstructions || feedback) + '\n\nUSER REQUEST:\n' + feedback + '\n\nCURRENT ARTIFACT:\n' + previousHtml.slice(0, ARTIFACT_CONTEXT_CHARS);
 
     const forgeTimeoutMs = Number(process.env.DEVIN_REVISE_TIMEOUT_MS || process.env.DEVIN_FORGE_TIMEOUT_MS || 600000);
     const forgeRetryTimeoutMs = Number(process.env.DEVIN_FORGE_RETRY_TIMEOUT_MS || 300000);
@@ -2394,11 +2476,63 @@ async function runRevision(project, feedback, target, options = {}) {
     let html = '';
     let validationIssues = [];
 
+    if (!usingMockProvider && previousHtml && process.env.AUTOBOTS_PATCH_REVISIONS !== 'false') {
+      const patchSystem = [
+        'You are FORGE, an expert front-end implementation bot revising an existing standalone browser artifact.',
+        'Do NOT return the whole document. Return only the edits, as one or more blocks in exactly this format:',
+        '<<<<<<< SEARCH',
+        '(text copied character-for-character from the current artifact)',
+        '=======',
+        '(the text that replaces it)',
+        '>>>>>>> REPLACE',
+        'Rules:',
+        '- SEARCH text must be copied exactly from the CURRENT ARTIFACT, including indentation, and must be long enough to occur exactly once in it.',
+        '- Keep each block small: only the lines that change plus a little surrounding context. Use several blocks for separate places (CSS, markup, script).',
+        '- To insert, SEARCH for the neighbouring text and repeat it in the replacement together with the new content. To delete, leave the replacement empty.',
+        '- Blocks are applied in order to the same document; never let two blocks overlap.',
+        '- Make every edit the request needs so the result is complete and working — matching CSS, markup, and script changes together.',
+        '- Preserve everything the user did not ask to change.',
+        '- Technical requirements still apply: inline CSS/JS only; no external scripts/styles/fonts; no network API calls; ' + (imagePolicyActive() ? 'images/media may load from reliable stock photo hosts only' : 'no external images or media') + '; no placeholders; no lorem ipsum; responsive; accessible contrast and focus states.',
+        '- No explanations, no markdown fences, nothing outside the blocks.',
+        '- If the request genuinely requires rewriting most of the document, reply with exactly FULL_REWRITE and nothing else.'
+      ].join('\n');
+      try {
+        const patchRaw = await runPersona(project, 'FORGE', patchSystem, forgeContext.replace('edit this and return the complete revised HTML document', 'return SEARCH/REPLACE edit blocks against this exact text'),
+          () => '', {
+            action: 'artifact revision (targeted edit)',
+            maxTokens: 6000,
+            temperature: 0.2,
+            timeoutMs: forgeRetryTimeoutMs,
+            required: true
+          });
+        if (/^\s*FULL_REWRITE\s*$/.test(patchRaw)) {
+          addEvent(project, 'FORGE', 'This change touches most of the document — switching to a full rewrite.', 'info');
+        } else {
+          const patched = applyEditBlocks(previousHtml, patchRaw);
+          const issues = patched.failures.length ? patched.failures
+            : !patched.applied ? ['no edit blocks were returned']
+            : patched.html === previousHtml ? ['edits left the artifact unchanged']
+            : validateHtml(patched.html, { strictProductDesign: true, prompt: project.prompt });
+          if (!issues.length) {
+            html = patched.html;
+            addEvent(project, 'FORGE', 'Targeted edit applied — ' + patched.applied + ' change block(s) patched into the existing artifact, everything else untouched.', 'ok');
+          } else {
+            revisionFailures.push('targeted edit rejected: ' + issues.join('; '));
+            addEvent(project, 'FORGE', 'Targeted edit could not be applied cleanly (' + issues.join('; ').slice(0, 240) + '). Falling back to a full rewrite.', 'warn');
+          }
+        }
+      } catch (err) {
+        if (err.code === 'BUILD_CANCELLED') throw err;
+        revisionFailures.push('targeted edit failed: ' + safeError(err));
+        addEvent(project, 'FORGE', 'Targeted edit failed (' + safeError(err) + '). Falling back to a full rewrite.', 'warn');
+      }
+    }
+
     const attempts = [
       { context: forgeContext, action: 'artifact revision', fast: false, timeoutMs: forgeTimeoutMs },
       { context: forgeRetryContext, action: 'artifact revision retry', fast: true, timeoutMs: forgeRetryTimeoutMs }
     ];
-    for (let attemptIndex = 0; attemptIndex < attempts.length; attemptIndex++) {
+    for (let attemptIndex = 0; attemptIndex < attempts.length && !html; attemptIndex++) {
       const attemptConfig = attempts[attemptIndex];
       try {
         const generated = extractHtml(await runPersona(project, 'FORGE', forgeSystem, attemptConfig.context,
@@ -2434,20 +2568,23 @@ async function runRevision(project, feedback, target, options = {}) {
       if (usingMockProvider && previousHtml) {
         html = previousHtml;
       } else {
-        markProjectDegraded(project, 'FORGE', 'artifact revision', new Error(revisionFailures.join(' | ') || 'revision generation failed'));
+        revisionRecord.failure = (revisionFailures.join(' | ') || 'revision generation failed').slice(0, 600);
+        discardRevisionDamage();
         revisionRecord.outcome = 'failed — previous version preserved';
         project.revisions.push(revisionRecord);
         upsertFile(project, 'REVISIONS.md', revisionMarkdown(project));
-        restorePriorState('Revision failed — previous version preserved', 'Revision ' + revisionNumber + ' failed: FORGE could not produce a valid edit. Your previous version is intact — try rephrasing or narrowing the request.', 'err');
+        restorePriorState('Revision failed — previous version preserved', 'Revision ' + revisionNumber + ' failed: FORGE could not produce a valid edit (' + revisionRecord.failure.slice(0, 300) + '). Your previous version is intact — try rephrasing or narrowing the request.', 'err');
         try { await persistProject(project); } catch (_) {}
         return;
       }
     }
 
+    resolveOpenIncidents(project, i => !priorIncidents.has(i) && i.agent === 'FORGE' && /^artifact revision/.test(i.action), 'superseded — the recovery attempt produced a valid revision');
+
     html = enforceCsp(html);
     upsertFile(project, 'app/index.html', html);
 
-    const revisionImageCheck = await enforceLiveImages(project, html, { repairSystem: forgeSystem, repairContext: '', timeoutMs: forgeTimeoutMs, usingMockProvider });
+    const revisionImageCheck = await enforceLiveImages(project, html, { repairSystem: forgeSystem, repairContext: '', timeoutMs: forgeTimeoutMs, usingMockProvider, allowModelRepair: botActive('SENTRY') });
     if (revisionImageCheck.html !== html) {
       html = enforceCsp(revisionImageCheck.html);
       upsertFile(project, 'app/index.html', html);
@@ -2456,7 +2593,7 @@ async function runRevision(project, feedback, target, options = {}) {
     setStage(project, 'revision-verification', 'Revision ' + revisionNumber + ' — Sentry verifying the edit', 'SENTRY', 'Checking that the requested change was actually implemented without regressions.');
     const reviewRaw = await runPersona(project, 'SENTRY',
       'You are SENTRY, a QA verification bot checking a revision. Return only JSON with keys passed, summary, issues, recommendedFixes. Verify: (1) the requested change was actually implemented, (2) prior functionality and design quality were preserved, (3) HTML structure and interactions are intact.',
-      'USER CHANGE REQUEST:\n' + feedback + '\n\nDIRECTOR INTERPRETATION:\n' + (brief.interpretation || feedback) + '\n\nREVISED HTML:\n' + html.slice(0, 60000),
+      'USER CHANGE REQUEST:\n' + feedback + '\n\nDIRECTOR INTERPRETATION:\n' + (brief.interpretation || feedback) + '\n\nREVISED HTML:\n' + html.slice(0, ARTIFACT_CONTEXT_CHARS),
       JSON.stringify({ passed: validationIssues.length === 0, summary: 'Deterministic structural verification passed.', issues: validationIssues, recommendedFixes: [] }),
       { action: 'revision verification', maxTokens: 2600 });
     const review = extractJson(reviewRaw) || { passed: validationIssues.length === 0, summary: 'Structural verification completed.', issues: validationIssues, recommendedFixes: [] };
@@ -2487,7 +2624,7 @@ async function runRevision(project, feedback, target, options = {}) {
       setStage(project, 'revision-repair', 'Revision ' + revisionNumber + ' — Forge correcting QA findings', 'FORGE', 'QA found revision defects; Forge is repairing the artifact.');
       try {
         const repaired = extractHtml(await runPersona(project, 'FORGE', forgeSystem,
-          forgeContext + '\n\nQA report on your revised artifact — fix these issues while preserving the intended edit:\n' + JSON.stringify(review) + (directorVerdict && Array.isArray(directorVerdict.repairPriorities) && directorVerdict.repairPriorities.length ? '\n\nDIRECTOR repair priorities (fix these first):\n' + directorVerdict.repairPriorities.map(x => '- ' + x).join('\n') : '') + '\n\nRevised artifact to repair:\n' + html.slice(0, 55000),
+          forgeContext + '\n\nQA report on your revised artifact — fix these issues while preserving the intended edit:\n' + JSON.stringify(review) + (directorVerdict && Array.isArray(directorVerdict.repairPriorities) && directorVerdict.repairPriorities.length ? '\n\nDIRECTOR repair priorities (fix these first):\n' + directorVerdict.repairPriorities.map(x => '- ' + x).join('\n') : '') + '\n\nRevised artifact to repair:\n' + html.slice(0, ARTIFACT_CONTEXT_CHARS),
           () => html, { action: 'revision repair', maxTokens: 9000, temperature: 0.2, timeoutMs: forgeTimeoutMs, required: true }));
         const repairIssues = validateHtml(repaired, { strictProductDesign: true, prompt: project.prompt });
         if (!repairIssues.length && repaired !== html) {
@@ -2511,11 +2648,11 @@ async function runRevision(project, feedback, target, options = {}) {
     upsertFile(project, 'REVISIONS.md', revisionMarkdown(project));
     upsertFile(project, 'TEST_REPORT.md', '# QA Verification Report\n\nRevision ' + revisionNumber + ' status: ' + (review.passed ? 'PASSED' : 'NEEDS FIX') + '\n\n' + (review.summary || '') + '\n\n## Issues\n' + ((review.issues || []).map(x => '- ' + x).join('\n') || '- None') + '\n\n## Recommended Fixes\n' + ((review.recommendedFixes || []).map(x => '- ' + x).join('\n') || '- None') + '\n');
 
-    const newDegradation = Array.isArray(project.degradedReasons) && project.degradedReasons.length > degradedReasonsAtStart;
+    const newDegradation = (Array.isArray(project.incidents) ? project.incidents : []).some(i => !priorIncidents.has(i) && i.counts && !i.resolved);
     if (project.degraded && !newDegradation) {
       project.degraded = false;
       project.degradedAudited = true;
-      addEvent(project, 'SYSTEM', 'Degraded flag cleared: the artifact has been fully regenerated by the real model pipeline with no fallback content.', 'ok');
+      if (wasDegraded) addEvent(project, 'SYSTEM', 'Degraded flag cleared: the artifact has been fully regenerated by the real model pipeline with no fallback content.', 'ok');
     }
 
     if (checkpointsOn) {
@@ -2573,17 +2710,217 @@ async function runRevision(project, feedback, target, options = {}) {
       project.stoppedAt = new Date().toISOString();
       project.updatedAt = project.stoppedAt;
       if (previousHtml) upsertFile(project, 'app/index.html', previousHtml);
+      discardRevisionDamage();
       addEvent(project, 'SYSTEM', 'Revision stopped by user. The previous artifact version was restored where possible.', 'warn');
       try { await persistProject(project); } catch (_) {}
       return;
     }
     if (previousHtml) upsertFile(project, 'app/index.html', previousHtml);
+    discardRevisionDamage();
     revisionRecord.outcome = 'failed — previous version preserved';
     project.revisions.push(revisionRecord);
     upsertFile(project, 'REVISIONS.md', revisionMarkdown(project));
     restorePriorState('Revision failed — previous version preserved', 'Revision ' + revisionNumber + ' failed: ' + safeError(err) + '. Your previous version is intact.', 'err');
     try { await persistProject(project); } catch (_) {}
   }
+}
+
+const WORKSPACE_SKIP_DIRS = new Set(['.git', 'node_modules', '.next', '.nuxt', '.turbo', '.cache', 'dist', 'build', 'out', 'coverage', '.vercel', '.firebase-deploy']);
+const WORKSPACE_TEXT_EXTENSIONS = new Set(['.html', '.htm', '.css', '.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.json', '.md', '.txt', '.svg', '.xml', '.yaml', '.yml', '.csv', '.env', '.vue', '.svelte', '.toml', '.ini', '.py', '.rb', '.php', '.java', '.cs', '.go', '.rs', '.sql', '.sh', '.bat', '.ps1', '.conf']);
+const WORKSPACE_TEXT_BASENAMES = new Set(['.gitignore', '.gitattributes', '.env', '.env.example', 'dockerfile', 'makefile', 'license']);
+
+function pathInside(baseDir, target) {
+  const relative = path.relative(baseDir, target);
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+}
+
+function normalizeWorkspaceRelPath(input) {
+  const raw = String(input || '').replace(/\\/g, '/').trim();
+  if (!raw || raw.length > 400 || raw.includes('\0') || raw.startsWith('/') || /^[a-zA-Z]:\//.test(raw)) return null;
+  const parts = raw.split('/').filter(part => part && part !== '.');
+  if (!parts.length || parts.some(part => part === '..')) return null;
+  return parts.join('/');
+}
+
+function workspaceBaseDir(project) {
+  return project.external ? path.resolve(project.externalPath || '') : projectArtifactRoot(project);
+}
+
+function editableWorkspaceFile(relPath, size) {
+  const lower = String(relPath || '').toLowerCase();
+  const basename = path.posix.basename(lower);
+  const ext = path.posix.extname(lower);
+  return size <= MAX_WORKSPACE_FILE_BYTES && (WORKSPACE_TEXT_EXTENSIONS.has(ext) || WORKSPACE_TEXT_BASENAMES.has(basename));
+}
+
+async function scanDirectoryFiles(baseDir) {
+  const files = [];
+  let truncated = false;
+  async function walk(dir, relDir, depth) {
+    if (truncated || depth > WORKSPACE_SCAN_MAX_DEPTH) return;
+    let entries;
+    try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch (_) { return; }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (files.length >= WORKSPACE_SCAN_MAX_ENTRIES) { truncated = true; return; }
+      if (entry.isDirectory() && WORKSPACE_SKIP_DIRS.has(entry.name)) continue;
+      const fullPath = path.join(dir, entry.name);
+      const relPath = relDir ? relDir + '/' + entry.name : entry.name;
+      if (entry.isDirectory()) {
+        await walk(fullPath, relPath, depth + 1);
+      } else if (entry.isFile()) {
+        try {
+          const stat = await fs.stat(fullPath);
+          files.push({
+            path: relPath.replace(/\\/g, '/'),
+            size: stat.size,
+            mtimeMs: stat.mtimeMs,
+            editable: editableWorkspaceFile(relPath, stat.size)
+          });
+        } catch (_) {}
+      }
+    }
+  }
+  await walk(baseDir, '', 0);
+  return { files, truncated };
+}
+
+async function scanWorkspaceFiles(project) {
+  const baseDir = workspaceBaseDir(project);
+  const scanned = await scanDirectoryFiles(baseDir);
+  const byPath = new Map(scanned.files.map(file => [file.path, file]));
+  if (!project.external) {
+    byPath.delete('project.json');
+    for (const [filePath, content] of Object.entries(project.files || {})) {
+      const relPath = normalizeWorkspaceRelPath(filePath);
+      if (!relPath || byPath.has(relPath)) continue;
+      byPath.set(relPath, {
+        path: relPath,
+        size: Buffer.byteLength(String(content || ''), 'utf8'),
+        mtimeMs: Date.parse(project.updatedAt || project.lastSavedAt || '') || 0,
+        editable: editableWorkspaceFile(relPath, Buffer.byteLength(String(content || ''), 'utf8')),
+        memoryOnly: true
+      });
+    }
+  }
+  return {
+    files: Array.from(byPath.values()).sort((a, b) => a.path.localeCompare(b.path)),
+    truncated: scanned.truncated
+  };
+}
+
+async function safeWorkspaceTarget(project, inputPath) {
+  const relPath = normalizeWorkspaceRelPath(inputPath);
+  if (!relPath) throw new Error('invalid workspace file path');
+  if (relPath.split('/')[0] === '.git') throw new Error('files inside .git cannot be edited here');
+  const baseDir = workspaceBaseDir(project);
+  const target = path.resolve(baseDir, ...relPath.split('/'));
+  if (!pathInside(baseDir, target)) throw new Error('workspace path escapes the project folder');
+  const baseReal = await fs.realpath(baseDir);
+  try {
+    const targetReal = await fs.realpath(target);
+    if (!pathInside(baseReal, targetReal)) throw new Error('workspace symlink escapes the project folder');
+  } catch (err) {
+    if (/escapes/.test(err.message)) throw err;
+    let cursor = path.dirname(target);
+    while (!fsSync.existsSync(cursor) && pathInside(baseDir, cursor) && cursor !== baseDir) cursor = path.dirname(cursor);
+    if (!pathInside(baseDir, cursor)) throw new Error('workspace parent escapes the project folder');
+    const cursorReal = await fs.realpath(cursor);
+    if (!pathInside(baseReal, cursorReal)) throw new Error('workspace symlink escapes the project folder');
+  }
+  return { relPath, target };
+}
+
+async function readWorkspaceFile(project, inputPath) {
+  const relPath = normalizeWorkspaceRelPath(inputPath);
+  if (!relPath) throw new Error('invalid workspace file path');
+  if (!project.external && project.files && Object.prototype.hasOwnProperty.call(project.files, relPath)) {
+    const content = String(project.files[relPath] || '');
+    return { relPath, content, size: Buffer.byteLength(content, 'utf8'), memory: true };
+  }
+  const { target } = await safeWorkspaceTarget(project, relPath);
+  const stat = await fs.stat(target);
+  if (!stat.isFile()) throw new Error('not a file: ' + relPath);
+  if (stat.size > MAX_WORKSPACE_FILE_BYTES) throw new Error('file is too large to edit here (' + Math.round(stat.size / 1024) + ' KB)');
+  const data = await fs.readFile(target);
+  if (data.includes(0)) throw new Error('binary files cannot be edited in the text workspace');
+  return { relPath, content: data.toString('utf8'), size: stat.size, mtimeMs: stat.mtimeMs };
+}
+
+async function writeWorkspaceFile(project, inputPath, content, options = {}) {
+  const text = String(content || '');
+  const bytes = Buffer.byteLength(text, 'utf8');
+  if (bytes > MAX_WORKSPACE_FILE_BYTES) throw new Error('file is too large to save here (' + Math.round(bytes / 1024) + ' KB)');
+  const { relPath, target } = await safeWorkspaceTarget(project, inputPath);
+  if (!project.external && relPath === 'project.json') throw new Error('project.json is managed by the office and cannot be edited directly');
+  if (options.createOnly) {
+    if (!project.external && project.files && Object.prototype.hasOwnProperty.call(project.files, relPath)) throw new Error('file already exists: ' + relPath);
+    if (fsSync.existsSync(target)) throw new Error('file already exists: ' + relPath);
+  }
+  if (!editableWorkspaceFile(relPath, bytes) && !project.external) throw new Error('this file type is not editable in the text workspace');
+  if (project.external && fsSync.existsSync(target) && !editableWorkspaceFile(relPath, bytes)) {
+    const existing = await fs.readFile(target).catch(() => null);
+    if (existing && existing.includes(0)) throw new Error('binary files cannot be overwritten in the text workspace');
+  }
+  project.updatedAt = new Date().toISOString();
+  if (project.external) {
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, text, 'utf8');
+  } else {
+    project.files = project.files || {};
+    project.files[relPath] = text;
+  }
+  await persistProject(project);
+  return { relPath, size: bytes, target: project.external || project.workspacePath ? target : path.join('builds', project.id, relPath).replace(/\\/g, '/') };
+}
+
+async function prepareCustomWorkspace(inputPath) {
+  const raw = String(inputPath || '').trim();
+  if (!raw) return { error: 'workspace path is required' };
+  if (raw.length > 500 || raw.includes('\0')) return { error: 'workspace path is invalid' };
+  const resolved = path.resolve(raw);
+  const rootNorm = path.resolve(ROOT);
+  const buildsNorm = path.resolve(ROOT, 'builds');
+  if (resolved === rootNorm || resolved === buildsNorm || pathInside(buildsNorm, resolved)) {
+    return { error: 'choose a folder outside the Dev Office application/builds directory' };
+  }
+  if (resolved === path.parse(resolved).root) {
+    return { error: 'cannot use a filesystem root as a project folder' };
+  }
+  let stat = null;
+  try {
+    stat = await fs.stat(resolved);
+  } catch (err) {
+    if (err && err.code !== 'ENOENT') return { error: 'workspace folder is not accessible: ' + err.message };
+  }
+  if (stat && !stat.isDirectory()) return { error: 'workspace path is not a folder' };
+  if (!stat) {
+    try {
+      await fs.mkdir(resolved, { recursive: true });
+    } catch (err) {
+      return { error: 'could not create workspace folder: ' + err.message };
+    }
+  }
+  let realPath;
+  try {
+    realPath = await fs.realpath(resolved);
+  } catch (err) {
+    return { error: 'workspace folder is not accessible: ' + err.message };
+  }
+  if (realPath === rootNorm || realPath === buildsNorm || pathInside(buildsNorm, realPath)) {
+    return { error: 'choose a folder outside the Dev Office application/builds directory' };
+  }
+  const ignorable = new Set(['desktop.ini', 'thumbs.db', '.ds_store']);
+  let entries = [];
+  try {
+    entries = (await fs.readdir(realPath)).filter(name => !ignorable.has(name.toLowerCase()));
+  } catch (err) {
+    return { error: 'workspace folder is not readable: ' + err.message };
+  }
+  if (entries.length) {
+    return { error: 'workspace folder must be empty before starting a generated project there' };
+  }
+  return { path: realPath };
 }
 
 async function handleApi(req, res, url) {
@@ -2635,8 +2972,65 @@ async function handleApi(req, res, url) {
       execution: cfg.provider === 'devin' ? 'local-devin-cli' : 'api',
       autoRetry,
       stageRetries: configuredStageRetryCount(),
+      customWorkspace: true,
+      folderPicker: process.platform === 'win32',
       localUrl: 'http://' + HOST + ':' + PORT
     });
+    return true;
+  }
+
+  if (url.pathname === '/api/pick-folder' && req.method === 'POST') {
+    if (!requireOfficeClient(req, res)) return true;
+    if (process.platform !== 'win32') {
+      sendJson(res, 400, { error: 'native folder picking is currently available only on Windows; paste the folder path instead' });
+      return true;
+    }
+    const script = 'Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; [System.Windows.Forms.Application]::EnableVisualStyles(); $owner = New-Object System.Windows.Forms.Form; $owner.Text = "Dev Office folder picker"; $owner.StartPosition = "CenterScreen"; $owner.Width = 1; $owner.Height = 1; $owner.ShowInTaskbar = $true; $owner.TopMost = $true; $owner.Opacity = 0.01; $owner.Show(); $owner.Activate(); $dialog = New-Object System.Windows.Forms.FolderBrowserDialog; $dialog.Description = "Choose the empty folder for this project"; $dialog.ShowNewFolderButton = $true; $dialog.SelectedPath = [Environment]::GetFolderPath("Desktop"); if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dialog.SelectedPath }; $owner.Close(); $owner.Dispose()';
+    const result = await runCommand('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-Command', script], { timeoutMs: 180000 });
+    const picked = String(result.stdout || '').trim().split(/\r?\n/).filter(Boolean).pop() || '';
+    if (!result.ok && !picked) {
+      sendJson(res, 500, { error: 'folder picker failed: ' + (String(result.stderr || '').trim() || 'unknown error') });
+      return true;
+    }
+    if (!picked) {
+      sendJson(res, 200, { canceled: true });
+      return true;
+    }
+    sendJson(res, 200, { path: picked });
+    return true;
+  }
+
+  if (url.pathname === '/api/reveal-folder' && req.method === 'POST') {
+    if (!requireOfficeClient(req, res)) return true;
+    let payload;
+    try { payload = JSON.parse(await readBody(req) || '{}'); } catch (_) {
+      sendJson(res, 400, { error: 'invalid JSON body' });
+      return true;
+    }
+    const folderPath = String(payload.path || '').trim();
+    if (!folderPath || folderPath.length > 500 || folderPath.includes('\0')) {
+      sendJson(res, 400, { error: 'valid folder path is required' });
+      return true;
+    }
+    const resolved = path.resolve(folderPath);
+    let stat;
+    try { stat = await fs.stat(resolved); } catch (_) {
+      sendJson(res, 404, { error: 'folder not found: ' + resolved });
+      return true;
+    }
+    if (!stat.isDirectory()) {
+      sendJson(res, 400, { error: 'path is not a folder' });
+      return true;
+    }
+    if (process.platform === 'win32') {
+      const child = spawn('explorer.exe', [resolved], { detached: true, stdio: 'ignore', windowsHide: true });
+      child.unref();
+    } else {
+      const opener = process.platform === 'darwin' ? 'open' : 'xdg-open';
+      const child = spawn(opener, [resolved], { detached: true, stdio: 'ignore' });
+      child.unref();
+    }
+    sendJson(res, 200, { ok: true, path: resolved });
     return true;
   }
 
@@ -2656,6 +3050,15 @@ async function handleApi(req, res, url) {
       sendJson(res, 413, { error: 'prompt is too long' });
       return true;
     }
+    let workspacePath = '';
+    if (String(payload.workspacePath || '').trim()) {
+      const workspace = await prepareCustomWorkspace(payload.workspacePath);
+      if (workspace.error) {
+        sendJson(res, 400, { error: workspace.error });
+        return true;
+      }
+      workspacePath = workspace.path;
+    }
     const id = crypto.randomUUID().slice(0, 8);
     const project = {
       id,
@@ -2667,6 +3070,7 @@ async function handleApi(req, res, url) {
       stage: 'queued',
       stageLabel: 'Queued — waiting for Director',
       activeAgent: 'DIRECTOR',
+      workspacePath: workspacePath || null,
       files: {},
       events: [],
       live: {},
@@ -2761,6 +3165,74 @@ async function handleApi(req, res, url) {
     return true;
   }
 
+  const workspaceFilesMatch = url.pathname.match(/^\/api\/project\/([a-z0-9-]+)\/workspace-files$/i);
+  if (workspaceFilesMatch && req.method === 'GET') {
+    if (!requireOfficeClient(req, res)) return true;
+    const project = projects.get(workspaceFilesMatch[1]);
+    if (!project) {
+      sendJson(res, 404, { error: 'project not found' });
+      return true;
+    }
+    try {
+      const result = await scanWorkspaceFiles(project);
+      sendJson(res, 200, {
+        ok: true,
+        id: project.id,
+        external: !!project.external,
+        basePath: project.external ? project.externalPath : projectArtifactRoot(project),
+        files: result.files,
+        truncated: result.truncated
+      });
+    } catch (err) {
+      sendJson(res, 500, { error: safeError(err) });
+    }
+    return true;
+  }
+
+  const workspaceFileMatch = url.pathname.match(/^\/api\/project\/([a-z0-9-]+)\/workspace-file$/i);
+  if (workspaceFileMatch && req.method === 'GET') {
+    if (!requireOfficeClient(req, res)) return true;
+    const project = projects.get(workspaceFileMatch[1]);
+    if (!project) {
+      sendJson(res, 404, { error: 'project not found' });
+      return true;
+    }
+    try {
+      const file = await readWorkspaceFile(project, url.searchParams.get('path') || '');
+      sendJson(res, 200, { ok: true, id: project.id, ...file });
+    } catch (err) {
+      sendJson(res, 400, { error: safeError(err) });
+    }
+    return true;
+  }
+
+  if (workspaceFileMatch && (req.method === 'PUT' || req.method === 'POST')) {
+    if (!requireOfficeClient(req, res)) return true;
+    const project = projects.get(workspaceFileMatch[1]);
+    if (!project) {
+      sendJson(res, 404, { error: 'project not found' });
+      return true;
+    }
+    if (project.status === 'running' || project.status === 'stopping') {
+      sendJson(res, 409, { error: 'project is busy — stop the active work before manually editing files', status: project.status });
+      return true;
+    }
+    let payload;
+    try { payload = JSON.parse(await readBody(req) || '{}'); } catch (_) {
+      sendJson(res, 400, { error: 'invalid JSON body' });
+      return true;
+    }
+    try {
+      const file = await writeWorkspaceFile(project, payload.path, payload.content, { createOnly: !!payload.createOnly });
+      addEvent(project, 'YOU', 'Manual workspace edit saved: ' + file.relPath, 'info');
+      await persistProject(project).catch(() => null);
+      sendJson(res, 200, { ok: true, id: project.id, ...file, savedAt: project.updatedAt });
+    } catch (err) {
+      sendJson(res, 400, { error: safeError(err) });
+    }
+    return true;
+  }
+
   const reviseMatch = url.pathname.match(/^\/api\/project\/([a-z0-9-]+)\/revise$/i);
   if (reviseMatch && req.method === 'POST') {
     if (!requireOfficeClient(req, res)) return true;
@@ -2835,7 +3307,7 @@ async function handleApi(req, res, url) {
       addEvent(project, 'SYSTEM', 'Stop requested. Aborting active model calls and saving current output.', 'warn');
       abortProjectWork(project);
     }
-    sendJson(res, 202, { ok: true, id: project.id, status: project.status, outputDir: project.outputDir || path.join('builds', project.id).replace(/\\/g, '/') });
+    sendJson(res, 202, { ok: true, id: project.id, status: project.status, outputDir: project.outputDir || (project.workspacePath || path.join('builds', project.id).replace(/\\/g, '/')) });
     return true;
   }
 
@@ -2928,7 +3400,7 @@ async function handleApi(req, res, url) {
     addEvent(project, 'GITBOT', 'Push to GitHub requested — preparing the repository.', 'bot');
     try {
       await persistProject(project);
-      const projectRoot = path.join(ROOT, 'builds', project.id);
+      const projectRoot = projectArtifactRoot(project);
 
       const gitCheck = await runCommand('git', ['--version'], { timeoutMs: 15000 });
       if (!gitCheck.ok) {
@@ -3010,7 +3482,7 @@ async function handleApi(req, res, url) {
     addEvent(project, 'DEPLOY', 'Firebase deploy requested — preparing the hosting package.', 'bot');
     try {
       await persistProject(project);
-      const projectRoot = path.join(ROOT, 'builds', project.id);
+      const projectRoot = projectArtifactRoot(project);
       const staging = path.join(projectRoot, '.firebase-deploy');
       const publicDir = path.join(staging, 'public');
       await fs.rm(staging, { recursive: true, force: true });
@@ -3066,7 +3538,7 @@ async function handleApi(req, res, url) {
     projects.delete(projectId);
     try {
       await fs.rm(path.join(ROOT, 'builds', projectId), { recursive: true, force: true });
-      sendJson(res, 200, { ok: true, id: projectId, deleted: true });
+      sendJson(res, 200, { ok: true, id: projectId, deleted: true, workspacePreserved: !!project.workspacePath, workspacePath: project.workspacePath || null });
     } catch (err) {
       sendJson(res, 500, { error: safeError(err) });
     }
@@ -3152,9 +3624,11 @@ async function serveProjectPreview(req, res, url) {
   }
 
   if (!isHtmlRequest) {
-    const appRoot = path.join(ROOT, 'builds', projectId, 'app');
+    const projectForAssets = projects.get(projectId);
+    const artifactBase = projectForAssets ? projectArtifactRoot(projectForAssets) : path.join(ROOT, 'builds', projectId);
+    const appRoot = path.join(artifactBase, 'app');
     const target = path.normalize(path.join(appRoot, subPath));
-    if (!target.startsWith(appRoot)) {
+    if (!pathInside(appRoot, target)) {
       res.writeHead(403); res.end('forbidden');
       return true;
     }

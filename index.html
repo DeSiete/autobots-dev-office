@@ -794,7 +794,8 @@
                 <button id="btnRetryBuild" title="Repair the damage in this project — skips the full pipeline and sends known defects straight to the specialists. Full rebuild only if there is nothing to heal." class="px-2.5 py-1 rounded-md bg-amber-800/80 hover:bg-amber-700 text-amber-100 font-semibold border border-amber-500/40 opacity-40 cursor-not-allowed" disabled>Retry</button>
                 <button id="btnAutoRetryBuild" title="Automatically retry failures immediately — server build errors retry the project, and individual bot errors retry their current task" aria-pressed="false" class="px-2.5 py-1 rounded-md bg-slate-700 hover:bg-slate-600 text-white font-semibold border border-slate-500/40">Auto Retry</button>
               </div>
-              <div class="output-action-group" aria-label="Terminal controls">
+              <div class="output-action-group" aria-label="Workspace controls">
+                <button id="btnNewWorkspace" title="Start fresh — clear the current project from this workspace without deleting its saved files, and do not restore it automatically" class="px-2.5 py-1 rounded-md bg-sky-800/90 hover:bg-sky-700 text-sky-100 font-semibold border border-sky-500/40">New</button>
                 <button id="btnClearTerminal" title="Clear the Build Monitor terminal log" class="px-2.5 py-1 rounded-md bg-slate-700 hover:bg-slate-600 text-slate-100 font-semibold border border-slate-500/40">Clear</button>
               </div>
               <div class="output-action-group" aria-label="Export app">
@@ -842,17 +843,29 @@
         </div>
         <div id="filesPane" class="output-pane hidden output-pane-height grid grid-cols-1 md:grid-cols-5 bg-[#080c15]">
           <div class="md:col-span-1 border-r border-slate-800 overflow-y-auto p-2">
-            <div class="text-[10px] uppercase tracking-wider text-slate-500 font-bold px-1 pb-2">Project Files</div>
+            <div class="text-[10px] uppercase tracking-wider text-slate-500 font-bold px-1 pb-1">Workspace Files</div>
+            <div id="workspacePathLabel" class="px-1 pb-2 text-[9px] text-slate-600 font-mono break-all">No folder open</div>
             <div id="fileList" class="space-y-1"></div>
           </div>
-          <pre id="fileCode" class="md:col-span-4 overflow-auto p-3 text-[11px] leading-relaxed text-slate-200 whitespace-pre-wrap font-mono">Generated source files will appear here.</pre>
+          <div class="md:col-span-4 flex flex-col min-w-0 min-h-0">
+            <div class="flex items-center gap-1.5 px-2 py-1.5 border-b border-slate-800 bg-[#0d1320] text-[10px]">
+              <span id="fileEditorPath" class="min-w-0 flex-1 truncate font-mono text-slate-400">No file selected</span>
+              <span id="fileEditorDirty" class="hidden px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold">unsaved</span>
+              <button id="btnNewWorkspaceFile" title="Create a new text file in this workspace" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600/50 font-semibold">+ File</button>
+              <button id="btnRevealWorkspace" title="Open the current workspace folder in Windows File Explorer" class="px-2 py-0.5 rounded bg-sky-900/80 hover:bg-sky-800 text-sky-100 border border-sky-500/40 font-semibold">Explorer</button>
+              <button id="btnReloadWorkspaceFile" title="Reload the selected file from disk/server" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600/50 font-semibold">Reload</button>
+              <button id="btnSaveWorkspaceFile" title="Save the selected file back into the project folder" class="px-2 py-0.5 rounded bg-emerald-800 hover:bg-emerald-700 text-emerald-100 border border-emerald-500/40 font-semibold opacity-40 cursor-not-allowed" disabled>Save</button>
+            </div>
+            <textarea id="fileCode" spellcheck="false" class="flex-1 min-h-0 w-full resize-none overflow-auto p-3 text-[11px] leading-relaxed text-slate-200 font-mono bg-[#080c15] outline-none" placeholder="Generated source files will appear here."></textarea>
+          </div>
         </div>
         <div id="previewPane" class="output-pane hidden output-pane-height bg-slate-950 relative overflow-hidden">
           <div class="absolute inset-x-0 top-0 h-8 bg-[#131724] border-b border-slate-800 flex items-center px-3 gap-2 text-[11px] text-slate-400 z-10">
             <span class="flex gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span><span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span><span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span></span>
             <a id="previewUrl" href="#" target="_blank" rel="noopener" class="ml-2 min-w-0 px-2 py-0.5 rounded bg-slate-900 border border-slate-700 truncate hover:text-sky-300 hover:border-sky-500/50">waiting for localhost preview</a>
             <button id="btnInspectElement" title="Click, then click an element in the preview to target your edit" class="px-2 py-0.5 rounded bg-amber-700 hover:bg-amber-600 text-amber-100 border border-amber-500/40 font-semibold">🎯 Target</button>
-            <button id="btnFullscreenPreview" class="ml-auto px-2 py-0.5 rounded bg-sky-800 hover:bg-sky-700 text-sky-100 border border-sky-500/40 font-semibold">Full Screen</button>
+            <button id="btnRefreshPreview" title="Reload the generated preview" class="ml-auto px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-500/50 font-semibold">Refresh</button>
+            <button id="btnFullscreenPreview" class="px-2 py-0.5 rounded bg-sky-800 hover:bg-sky-700 text-sky-100 border border-sky-500/40 font-semibold">Full Screen</button>
           </div>
           <button id="btnExitPreviewFullscreen" class="absolute top-3 right-3 z-20 px-3 py-1.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 text-white text-xs font-semibold border border-slate-500/60 shadow-xl">Exit Full Screen</button>
           <iframe id="previewFrame" title="Generated app preview" sandbox="allow-scripts" class="absolute bg-white"></iframe>
@@ -1008,6 +1021,21 @@
             <span class="font-bold text-slate-200">Project name</span>
             <input id="projectBriefName" type="text" required maxlength="90" placeholder="Example: MealMate" class="w-full bg-[#090d14] border border-slate-700 rounded-lg px-3 py-2 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-emerald-400" />
           </label>
+        </div>
+
+        <div class="rounded-xl border border-sky-500/25 bg-sky-500/5 px-3.5 py-3 space-y-2">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <div class="font-bold text-slate-200">Project folder <span class="text-slate-500 font-normal">(optional)</span></div>
+              <div class="text-[10px] text-slate-500 mt-0.5">Choose or paste an empty folder. Generated files will be written directly there, like a VS Code workspace.</div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button id="btnOpenProjectFolder" type="button" title="Open the typed/selected folder in Windows File Explorer" class="px-2.5 py-1.5 rounded-lg bg-emerald-900/80 hover:bg-emerald-800 text-emerald-100 font-semibold border border-emerald-500/40">Open</button>
+              <button id="btnBrowseProjectFolder" type="button" title="Choose a project folder using the Windows folder picker" class="px-2.5 py-1.5 rounded-lg bg-sky-800 hover:bg-sky-700 text-sky-100 font-semibold border border-sky-500/40">Browse…</button>
+            </div>
+          </div>
+          <input id="projectWorkspacePath" type="text" maxlength="500" spellcheck="false" placeholder="Example: C:\\Users\\MSI1\\Desktop\\MyProject — leave blank for the internal builds folder" class="w-full bg-[#090d14] border border-slate-700 rounded-lg px-3 py-2 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-sky-400 font-mono text-[11px]" />
+          <div id="projectWorkspaceHint" class="text-[10px] text-slate-500">The folder must be empty before generation starts. Your app files go there; office metadata stays in the Dev Office.</div>
         </div>
 
         <label class="block space-y-1.5">
@@ -1525,6 +1553,39 @@
        }
     ];
 
+    const WORKSTATION_PODS = [
+      { id: 'design-pixel', x: 142, y: 264, w: 116, seats: [{ worker: 'designer', offset: 0, screen: 'ui' }] },
+      { id: 'design-flow-prism', x: 358, y: 264, w: 142, seats: [{ worker: 'uiux', offset: -34, screen: 'ui' }, { worker: 'prism', offset: 34, screen: 'ui' }] },
+      { id: 'analytics-oracle', x: 142, y: 456, w: 116, seats: [{ worker: 'analyst', offset: 0, screen: 'chart' }] },
+      { id: 'analytics-scribe', x: 368, y: 456, w: 116, seats: [{ worker: 'docs', offset: 0, screen: 'code', mug: true }] },
+      { id: 'dev-forge-styler', x: 721, y: 264, w: 146, seats: [{ worker: 'dev', offset: -36, screen: 'code' }, { worker: 'styler', offset: 36, screen: 'css' }] },
+      { id: 'dev-circuit-sentry', x: 955, y: 264, w: 146, seats: [{ worker: 'circuit', offset: -36, screen: 'code' }, { worker: 'tester', offset: 36, screen: 'qa' }] },
+      { id: 'release-deploy-reel', x: 956, y: 456, w: 142, seats: [{ worker: 'video', offset: -34, screen: 'video', gamepad: true }, { worker: 'reel', offset: 34, screen: 'video' }] },
+      { id: 'management-director', x: 720, y: 650, w: 136, seats: [{ worker: 'boss', offset: 0, screen: 'chart', mug: true }] },
+      { id: 'security-shield-gitbot', x: 924, y: 650, w: 146, seats: [{ worker: 'sec_op', offset: -36, screen: 'code' }, { worker: 'gitbot', offset: 36, screen: 'git' }] }
+    ];
+    const WORKSTATION_SEATS = {};
+    WORKSTATION_PODS.forEach(pod => {
+      pod.seats.forEach(seat => {
+        WORKSTATION_SEATS[seat.worker] = {
+          podId: pod.id,
+          x: Math.round(pod.x + seat.offset),
+          y: pod.y - 46,
+          facing: 'down',
+          screen: seat.screen || 'code'
+        };
+      });
+    });
+    WORKERS.forEach(w => {
+      const seat = WORKSTATION_SEATS[w.id];
+      if (!seat) return;
+      w.homeX = seat.x;
+      w.homeY = seat.y;
+      w.x = seat.x;
+      w.y = seat.y;
+      w.facing = seat.facing;
+    });
+
     // Runtime behavior state for every worker
     WORKERS.forEach(w => {
       w.state = 'desk';          // desk | transit | rec | wander | chat
@@ -1604,6 +1665,13 @@
 
       // Center bookshelf in top corridor
       { x: 500, y: 128, w: 80, h: 62, kind: 'furniture' },
+      ...WORKSTATION_PODS.map(pod => ({
+        x: pod.x - pod.w / 2,
+        y: pod.y - 22,
+        w: pod.w,
+        h: 48,
+        kind: 'furniture'
+      })),
 
       // Horizontal room dividers
       { x: 12, y: 324, w: 464, h: 24, kind: 'wall' },
@@ -1635,44 +1703,34 @@
 
       // Design & UI/UX furniture
       { x: 26, y: 205, w: 34, h: 42, kind: 'furniture' },
-      { x: 74, y: 196, w: 136, h: 48, kind: 'furniture' },
       { x: 254, y: 205, w: 34, h: 42, kind: 'furniture' },
-      { x: 300, y: 196, w: 136, h: 48, kind: 'furniture' },
 
       // Analytics & Docs furniture
       { x: 26, y: 396, w: 34, h: 42, kind: 'furniture' },
-      { x: 74, y: 388, w: 136, h: 48, kind: 'furniture' },
-      { x: 254, y: 396, w: 34, h: 42, kind: 'furniture' },
-      { x: 300, y: 388, w: 136, h: 48, kind: 'furniture' },
 
       // Recreation Room furniture
+      { x: 204, y: 548, w: 38, h: 66, kind: 'furniture' },
       { x: 22, y: 560, w: 38, h: 66, kind: 'furniture' },
       { x: 84, y: 558, w: 36, h: 44, kind: 'furniture' },
       { x: 130, y: 558, w: 36, h: 44, kind: 'furniture' },
-      { x: 185, y: 560, w: 38, h: 66, kind: 'furniture' },
       { x: 264, y: 580, w: 82, h: 36, kind: 'furniture' },
       { x: 356, y: 580, w: 76, h: 38, kind: 'furniture' },
       { x: 74, y: 646, w: 92, h: 42, kind: 'furniture' },
-      { x: 246, y: 636, w: 32, h: 58, kind: 'furniture' },
+      { x: 246, y: 652, w: 32, h: 42, kind: 'furniture' },
       { x: 294, y: 654, w: 66, h: 28, kind: 'furniture' },
 
       // Development & QA furniture
-      { x: 646, y: 196, w: 136, h: 48, kind: 'furniture' },
-      { x: 866, y: 196, w: 136, h: 48, kind: 'furniture' },
 
       // Meeting Room table & water cooler
       { x: 658, y: 420, w: 122, h: 46, kind: 'furniture' },
       { x: 806, y: 380, w: 22, h: 44, kind: 'furniture' },
 
       // Video & Creative desk
-      { x: 878, y: 388, w: 152, h: 48, kind: 'furniture' },
 
       // Management desk
-      { x: 652, y: 626, w: 136, h: 48, kind: 'furniture' },
 
       // Security desk & server rack
       { x: 924, y: 546, w: 74, h: 44, kind: 'furniture' },
-      { x: 856, y: 626, w: 132, h: 48, kind: 'furniture' },
       { x: 1036, y: 604, w: 20, h: 46, kind: 'furniture' }
     ];
 
@@ -2681,7 +2739,8 @@
     }
 
     function deskFacing(w) {
-      return (w.id === 'boss' || w.id === 'sec_op' || w.id === 'gitbot') ? 'down' : 'up';
+      const seat = WORKSTATION_SEATS[w.id];
+      return seat ? seat.facing : 'down';
     }
 
     // =========================================================================
@@ -2690,10 +2749,10 @@
     const REC_SPOTS = [
       { x: 407, y: 638, kind: 'coffee', label: 'Grabbing espresso at the coffee bar ☕', bubbles: ['Espresso time ☕', 'Need caffeine…', 'Double shot please!'] },
       { x: 120, y: 620, kind: 'arcade', label: 'Playing the arcade cabinet 🕹️', bubbles: ['High score! 🕹️', 'One more round…', 'This boss fight is hard'] },
-      { x: 95, y: 630, kind: 'pingpong', label: 'Playing ping-pong 🏓', bubbles: ['My serve! 🏓', 'Nice rally!', 'Rematch!'] },
-      { x: 146, y: 630, kind: 'pingpong', label: 'Playing ping-pong 🏓', bubbles: ['Watch this spin!', '11–9, game point!'] },
+      { x: 95, y: 630, kind: 'pingpong', spotId: 'pingpong-left', side: 'left', label: 'Playing ping-pong 🏓', bubbles: ['My serve! 🏓', 'Nice rally!', 'Rematch!'] },
+      { x: 146, y: 630, kind: 'pingpong', spotId: 'pingpong-right', side: 'right', label: 'Playing ping-pong 🏓', bubbles: ['Watch this spin!', '11–9, game point!'] },
       { x: 306, y: 632, kind: 'couch', label: 'Chilling on the couch', bubbles: ['Quick breather…', 'Finally sitting down'] },
-      { x: 240, y: 620, kind: 'vending', label: 'Getting a vending-machine snack 🍫', bubbles: ['Snack run 🍫', 'Hmm… chips or chocolate?'] },
+      { x: 223, y: 632, kind: 'vending', label: 'Getting a vending-machine snack 🍫', bubbles: ['Snack run 🍫', 'Hmm… chips or chocolate?'] },
       { x: 412, y: 664, kind: 'beanbag', label: 'Lounging on the beanbag', bubbles: ['This beanbag is life', 'Power nap level: 2%'] }
     ];
 
@@ -2759,21 +2818,57 @@
     const previewPaneEl = document.getElementById('previewPane');
     const previewFrameEl = document.getElementById('previewFrame');
     const previewUrlEl = document.getElementById('previewUrl');
+    const btnRefreshPreviewEl = document.getElementById('btnRefreshPreview');
     const btnFullscreenPreviewEl = document.getElementById('btnFullscreenPreview');
     const btnExitPreviewFullscreenEl = document.getElementById('btnExitPreviewFullscreen');
     const fileListEl = document.getElementById('fileList');
     const fileCodeEl = document.getElementById('fileCode');
+    const workspacePathLabelEl = document.getElementById('workspacePathLabel');
+    const fileEditorPathEl = document.getElementById('fileEditorPath');
+    const fileEditorDirtyEl = document.getElementById('fileEditorDirty');
+    const btnNewWorkspaceFileEl = document.getElementById('btnNewWorkspaceFile');
+    const btnRevealWorkspaceEl = document.getElementById('btnRevealWorkspace');
+    const btnReloadWorkspaceFileEl = document.getElementById('btnReloadWorkspaceFile');
+    const btnSaveWorkspaceFileEl = document.getElementById('btnSaveWorkspaceFile');
     const projectNameBadgeEl = document.getElementById('projectNameBadge');
     const serverStatusBadgeEl = document.getElementById('serverStatusBadge');
     const btnStopBuildEl = document.getElementById('btnStopBuild');
     const btnRetryBuildEl = document.getElementById('btnRetryBuild');
     const btnAutoRetryBuildEl = document.getElementById('btnAutoRetryBuild');
+    const btnNewWorkspaceEl = document.getElementById('btnNewWorkspace');
     const btnClearTerminalEl = document.getElementById('btnClearTerminal');
     const btnSaveProjectEl = document.getElementById('btnSaveProject');
     const btnSaveFilesEl = document.getElementById('btnSaveFiles');
     const btnDeleteProjectEl = document.getElementById('btnDeleteProject');
     let activeServerProjectId = null;
     let currentServerProjectId = null;
+    const CURRENT_SERVER_PROJECT_KEY = 'autobots.currentServerProjectId';
+    const SUPPRESS_SERVER_RESTORE_KEY = 'autobots.suppressServerProjectRestore';
+
+    function setCurrentServerProjectId(id) {
+      currentServerProjectId = id || null;
+      try {
+        if (currentServerProjectId) {
+          localStorage.setItem(CURRENT_SERVER_PROJECT_KEY, currentServerProjectId);
+          localStorage.removeItem(SUPPRESS_SERVER_RESTORE_KEY);
+        } else {
+          localStorage.removeItem(CURRENT_SERVER_PROJECT_KEY);
+        }
+      } catch (_) {}
+    }
+
+    function rememberedServerProjectId() {
+      try { return localStorage.getItem(CURRENT_SERVER_PROJECT_KEY) || null; } catch (_) { return null; }
+    }
+
+    function suppressServerProjectRestore() {
+      try { localStorage.setItem(SUPPRESS_SERVER_RESTORE_KEY, '1'); } catch (_) {}
+    }
+
+    function serverProjectRestoreSuppressed() {
+      try { return localStorage.getItem(SUPPRESS_SERVER_RESTORE_KEY) === '1'; } catch (_) { return false; }
+    }
+
     let serverLocalOrigin = 'http://127.0.0.1:8787';
     const AUTO_RETRY_MAX_ATTEMPTS = 5;
     let autoRetryTimer = null;
@@ -2789,9 +2884,16 @@
       files: {},
       activeFile: null,
       generatedApp: '',
+      external: false,
+      externalPath: '',
+      workspaceFiles: [],
+      workspaceBasePath: '',
       buildNumber: 0,
       degradedWarningShown: false
     };
+    let fileEditorDirty = false;
+    let fileEditorLoadedPath = null;
+    let workspaceFileLoadToken = 0;
 
     const agentActivityHistory = {};
     const AGENT_ARTIFACTS = {
@@ -3143,19 +3245,16 @@
     };
 
     const BOT_PRESETS = {
-      speed: { DIRECTOR: 'swe-2-1-low', ORACLE: 'swe-2-1-low', FLOW: 'swe-2-1-low', PIXEL: 'swe-2-1-low', FORGE: 'swe-2-1-medium', REEL: 'swe-2-1-low', SENTRY: 'swe-2-1-low', SHIELD: 'swe-2-1-low', SCRIBE: 'swe-2-1-low', DEPLOY: 'swe-2-1-low', PRISM: 'swe-2-1-medium', GITBOT: 'swe-2-1-low' },
-      balanced: { DIRECTOR: 'swe-2-1-medium', ORACLE: 'swe-2-1-low', FLOW: 'swe-2-1-low', PIXEL: 'swe-2-1-low', FORGE: 'swe-2-1-medium', REEL: 'swe-2-1-medium', SENTRY: 'swe-2-1-medium', SHIELD: 'swe-2-1-low', SCRIBE: 'swe-2-1-low', DEPLOY: 'swe-2-1-low', PRISM: 'swe-2-1-high', GITBOT: 'swe-2-1-low' },
-      quality: { DIRECTOR: 'swe-2-1-high', ORACLE: 'swe-2-1-low', FLOW: 'swe-2-1-medium', PIXEL: 'swe-2-1-medium', FORGE: 'swe-2-1-high', REEL: 'swe-2-1-medium', SENTRY: 'swe-2-1-medium', SHIELD: 'swe-2-1-low', SCRIBE: 'swe-2-1-low', DEPLOY: 'swe-2-1-low', PRISM: 'swe-2-1-xhigh', GITBOT: 'swe-2-1-low' },
-      max: { DIRECTOR: 'swe-2-1-max', ORACLE: 'swe-2-1-max', FLOW: 'swe-2-1-max', PIXEL: 'swe-2-1-max', FORGE: 'swe-2-1-max', SENTRY: 'swe-2-1-max', SHIELD: 'swe-2-1-max', SCRIBE: 'swe-2-1-max', DEPLOY: 'swe-2-1-max' }
+      speed: { DIRECTOR: 'swe-2-flash-medium', ORACLE: 'swe-2-flash-medium', FLOW: 'swe-2-flash-medium', PIXEL: 'swe-2-flash-medium', FORGE: 'swe-2-flash-medium', STYLER: 'swe-2-flash-medium', CIRCUIT: 'swe-2-flash-medium', REEL: 'swe-2-flash-medium', SENTRY: 'swe-2-flash-medium', SHIELD: 'swe-2-flash-medium', SCRIBE: 'swe-2-flash-medium', DEPLOY: 'swe-2-flash-medium', PRISM: 'swe-2-flash-medium', GITBOT: 'swe-2-flash-medium' },
+      balanced: { DIRECTOR: 'swe-2-flash-medium', ORACLE: 'swe-2-flash-medium', FLOW: 'swe-2-flash-medium', PIXEL: 'swe-2-flash-medium', FORGE: 'swe-2-flash-medium', STYLER: 'swe-2-flash-medium', CIRCUIT: 'swe-2-flash-medium', REEL: 'swe-2-flash-medium', SENTRY: 'swe-2-flash-medium', SHIELD: 'swe-2-flash-medium', SCRIBE: 'swe-2-flash-medium', DEPLOY: 'swe-2-flash-medium', PRISM: 'swe-2-flash-high', GITBOT: 'swe-2-flash-medium' },
+      quality: { DIRECTOR: 'swe-2-flash-high', ORACLE: 'swe-2-flash-medium', FLOW: 'swe-2-flash-medium', PIXEL: 'swe-2-flash-medium', FORGE: 'swe-2-flash-high', STYLER: 'swe-2-flash-high', CIRCUIT: 'swe-2-flash-high', REEL: 'swe-2-flash-medium', SENTRY: 'swe-2-flash-high', SHIELD: 'swe-2-flash-medium', SCRIBE: 'swe-2-flash-medium', DEPLOY: 'swe-2-flash-medium', PRISM: 'swe-2-flash-max', GITBOT: 'swe-2-flash-medium' },
+      max: { DIRECTOR: 'swe-2-flash-max', ORACLE: 'swe-2-flash-max', FLOW: 'swe-2-flash-max', PIXEL: 'swe-2-flash-max', FORGE: 'swe-2-flash-max', STYLER: 'swe-2-flash-max', CIRCUIT: 'swe-2-flash-max', REEL: 'swe-2-flash-max', SENTRY: 'swe-2-flash-max', SHIELD: 'swe-2-flash-max', SCRIBE: 'swe-2-flash-max', DEPLOY: 'swe-2-flash-max', PRISM: 'swe-2-flash-max', GITBOT: 'swe-2-flash-max' }
     };
 
     const TIER_LABELS = {
-      'swe-2-1-low': 'Low — fastest',
-      'swe-2-1-medium': 'Medium',
-      'swe-2-1': 'Standard',
-      'swe-2-1-high': 'High',
-      'swe-2-1-xhigh': 'XHigh',
-      'swe-2-1-max': 'Max — deepest'
+      'swe-2-flash-medium': 'Flash Medium — fastest',
+      'swe-2-flash-high': 'Flash High',
+      'swe-2-flash-max': 'Flash Max — deepest'
     };
 
     let botsPanelConfig = null;
@@ -3282,7 +3381,7 @@
       roster.innerHTML = config.roster.map(bot => {
         const meta = BOT_PANEL_META[bot] || { avatar: '🤖', role: '' };
         const botStats = perBot[bot] || { tasks: 0, failures: 0, avgMs: 0, lastModel: null };
-        const current = pendingBotModels[bot] || 'swe-2-1-low';
+        const current = pendingBotModels[bot] || 'swe-2-flash-medium';
         const options = config.tiers.map(tier =>
           '<option value="' + tier + '"' + (tier === current ? ' selected' : '') + '>' + (TIER_LABELS[tier] || tier) + '</option>'
         ).join('');
@@ -3443,6 +3542,18 @@
       updatePreviewFullscreenButtons();
     }
 
+    if (btnRefreshPreviewEl) btnRefreshPreviewEl.addEventListener('click', () => {
+      if (previewFrameEl && previewFrameEl.src && !previewFrameEl.srcdoc) {
+        try {
+          const url = new URL(previewFrameEl.src);
+          url.searchParams.set('refresh', String(Date.now()));
+          previewFrameEl.src = url.toString();
+          setPreviewAddress(url.toString());
+          return;
+        } catch (_) {}
+      }
+      refreshPreview();
+    });
     if (btnFullscreenPreviewEl) btnFullscreenPreviewEl.addEventListener('click', togglePreviewFullscreen);
     if (btnExitPreviewFullscreenEl) btnExitPreviewFullscreenEl.addEventListener('click', togglePreviewFullscreen);
     document.addEventListener('fullscreenchange', () => {
@@ -3460,32 +3571,314 @@
       renderProjectFiles();
     }
 
+    function visibleWorkspacePaths() {
+      const paths = new Set(Object.keys(outputState.files));
+      if (Array.isArray(outputState.workspaceFiles)) outputState.workspaceFiles.forEach(file => paths.add(file.path));
+      return Array.from(paths).sort((a, b) => a.localeCompare(b));
+    }
+
+    function updateWorkspacePathLabel() {
+      if (!workspacePathLabelEl) return;
+      const fallback = currentServerProjectId && !outputState.external ? 'builds/' + currentServerProjectId : '';
+      workspacePathLabelEl.textContent = outputState.workspaceBasePath || outputState.externalPath || fallback || 'No folder open';
+      workspacePathLabelEl.title = workspacePathLabelEl.textContent;
+    }
+
+    function currentWorkspaceFolderPath() {
+      const fallback = currentServerProjectId && !outputState.external ? 'builds/' + currentServerProjectId : '';
+      return outputState.workspaceBasePath || outputState.externalPath || fallback || '';
+    }
+
+    async function revealWorkspaceFolder() {
+      const folderPath = currentWorkspaceFolderPath();
+      if (!folderPath) {
+        terminalLog('SYSTEM', 'No workspace folder is available to open yet.', 'warn');
+        return;
+      }
+      try {
+        const response = await fetch('/api/reveal-folder', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-autobots-client': 'office-terminal' },
+          body: JSON.stringify({ path: folderPath })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status));
+        terminalLog('SYSTEM', 'Opened workspace in File Explorer: ' + (data.path || folderPath), 'ok');
+      } catch (err) {
+        terminalLog('SYSTEM', 'Could not open workspace in File Explorer: ' + err.message, 'err');
+      }
+    }
+
+    function activeWorkspaceFileMeta() {
+      if (!outputState.activeFile || !Array.isArray(outputState.workspaceFiles)) return null;
+      return outputState.workspaceFiles.find(file => file.path === outputState.activeFile) || null;
+    }
+
+    function updateFileEditorChrome() {
+      const active = outputState.activeFile;
+      const meta = activeWorkspaceFileMeta();
+      const readOnly = !!(meta && meta.editable === false);
+      if (fileEditorPathEl) fileEditorPathEl.textContent = active ? active + (readOnly ? ' — read-only/binary' : '') : 'No file selected';
+      if (fileEditorDirtyEl) fileEditorDirtyEl.classList.toggle('hidden', !fileEditorDirty);
+      if (fileCodeEl) fileCodeEl.readOnly = !active || readOnly;
+      if (btnSaveWorkspaceFileEl) {
+        btnSaveWorkspaceFileEl.disabled = !active || !fileEditorDirty || readOnly;
+        btnSaveWorkspaceFileEl.className = btnSaveWorkspaceFileEl.disabled
+          ? 'px-2 py-0.5 rounded bg-emerald-800 text-emerald-100 border border-emerald-500/40 font-semibold opacity-40 cursor-not-allowed'
+          : 'px-2 py-0.5 rounded bg-emerald-800 hover:bg-emerald-700 text-emerald-100 border border-emerald-500/40 font-semibold';
+      }
+      if (btnReloadWorkspaceFileEl) {
+        btnReloadWorkspaceFileEl.disabled = !active;
+        btnReloadWorkspaceFileEl.classList.toggle('opacity-40', !active);
+        btnReloadWorkspaceFileEl.classList.toggle('cursor-not-allowed', !active);
+      }
+      if (btnNewWorkspaceFileEl) {
+        btnNewWorkspaceFileEl.disabled = !currentServerProjectId;
+        btnNewWorkspaceFileEl.classList.toggle('opacity-40', !currentServerProjectId);
+        btnNewWorkspaceFileEl.classList.toggle('cursor-not-allowed', !currentServerProjectId);
+      }
+      if (btnRevealWorkspaceEl) {
+        const canReveal = !!currentWorkspaceFolderPath();
+        btnRevealWorkspaceEl.disabled = !canReveal;
+        btnRevealWorkspaceEl.classList.toggle('opacity-40', !canReveal);
+        btnRevealWorkspaceEl.classList.toggle('cursor-not-allowed', !canReveal);
+      }
+    }
+
+    function setFileEditorContent(path, content) {
+      fileEditorLoadedPath = path;
+      fileEditorDirty = false;
+      fileCodeEl.value = content;
+      updateFileEditorChrome();
+    }
+
+    async function loadWorkspaceFile(path, options = {}) {
+      if (!currentServerProjectId || !path) return false;
+      const token = ++workspaceFileLoadToken;
+      try {
+        const response = await fetch('/api/project/' + encodeURIComponent(currentServerProjectId) + '/workspace-file?path=' + encodeURIComponent(path), {
+          cache: 'no-store',
+          headers: { 'x-autobots-client': 'office-terminal' }
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status));
+        outputState.files[path] = data.content || '';
+        if (outputState.activeFile === path && token === workspaceFileLoadToken && (!fileEditorDirty || options.force)) {
+          setFileEditorContent(path, data.content || '');
+        }
+        renderProjectFiles();
+        return true;
+      } catch (err) {
+        if (outputState.activeFile === path && token === workspaceFileLoadToken) {
+          fileEditorDirty = false;
+          fileCodeEl.value = 'Could not load ' + path + ': ' + err.message;
+          updateFileEditorChrome();
+        }
+        terminalLog('SYSTEM', 'Could not load workspace file ' + path + ': ' + err.message, 'warn');
+        return false;
+      }
+    }
+
+    async function loadWorkspaceFileList(projectId, options = {}) {
+      if (!projectId) return false;
+      try {
+        const response = await fetch('/api/project/' + encodeURIComponent(projectId) + '/workspace-files', {
+          cache: 'no-store',
+          headers: { 'x-autobots-client': 'office-terminal' }
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status));
+        outputState.workspaceFiles = Array.isArray(data.files) ? data.files : [];
+        outputState.workspaceBasePath = data.basePath || '';
+        if (options.invalidateCache) {
+          outputState.files = {};
+          fileEditorLoadedPath = null;
+          fileEditorDirty = false;
+        }
+        const paths = visibleWorkspacePaths();
+        if (!outputState.activeFile || !paths.includes(outputState.activeFile)) {
+          outputState.activeFile = paths.includes('index.html') ? 'index.html'
+            : paths.includes('app/index.html') ? 'app/index.html'
+            : paths.includes('README.md') ? 'README.md'
+            : paths[0] || null;
+          fileEditorLoadedPath = null;
+        }
+        renderProjectFiles();
+        return true;
+      } catch (err) {
+        if (!options.quiet) terminalLog('SYSTEM', 'Could not scan workspace files: ' + err.message, 'warn');
+        return false;
+      }
+    }
+
+    function chooseProjectFile(path) {
+      if (!path || path === outputState.activeFile) return;
+      if (fileEditorDirty && !window.confirm('Discard unsaved changes in ' + (outputState.activeFile || 'the current file') + '?')) return;
+      outputState.activeFile = path;
+      fileEditorLoadedPath = null;
+      workspaceFileLoadToken++;
+      renderProjectFiles();
+    }
+
     function renderProjectFiles() {
       if (!fileListEl || !fileCodeEl) return;
-      const paths = Object.keys(outputState.files);
+      updateWorkspacePathLabel();
+      const paths = visibleWorkspacePaths();
       fileListEl.innerHTML = '';
       if (!paths.length) {
         fileListEl.innerHTML = '<div class="text-[11px] text-slate-500 px-1">No files yet.</div>';
-        fileCodeEl.textContent = 'Generated source files will appear here.';
+        if (!fileEditorDirty) {
+          fileEditorLoadedPath = null;
+          fileCodeEl.value = 'Generated source files will appear here.';
+        }
+        updateFileEditorChrome();
         updateBuildControls();
         if (liveViewAgent) renderLiveAgentPanel();
         return;
       }
+      if (!outputState.activeFile || !paths.includes(outputState.activeFile)) {
+        outputState.activeFile = paths.includes('index.html') ? 'index.html'
+          : paths.includes('app/index.html') ? 'app/index.html'
+          : paths[0];
+      }
       paths.forEach(path => {
         const btn = document.createElement('button');
         const active = path === outputState.activeFile;
+        const meta = Array.isArray(outputState.workspaceFiles) ? outputState.workspaceFiles.find(file => file.path === path) : null;
         btn.className = 'w-full text-left px-2 py-1.5 rounded-md border text-[11px] font-mono truncate ' +
           (active ? 'bg-indigo-500/20 border-indigo-400/50 text-indigo-200' : 'bg-slate-900/50 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-600');
         btn.textContent = path;
-        btn.addEventListener('click', () => {
-          outputState.activeFile = path;
-          renderProjectFiles();
-        });
+        btn.title = path + (meta && meta.editable === false ? ' (binary or too large — read-only here)' : '');
+        if (meta && meta.editable === false) btn.classList.add('opacity-45');
+        btn.addEventListener('click', () => chooseProjectFile(path));
         fileListEl.appendChild(btn);
       });
-      fileCodeEl.textContent = outputState.files[outputState.activeFile] || outputState.files[paths[0]] || '';
+
+      const active = outputState.activeFile;
+      const cached = active ? outputState.files[active] : undefined;
+      if (active && typeof cached === 'string') {
+        if (fileEditorLoadedPath !== active) setFileEditorContent(active, cached);
+        else if (!fileEditorDirty && fileCodeEl.value !== cached) fileCodeEl.value = cached;
+      } else if (active && fileEditorLoadedPath !== active) {
+        fileEditorLoadedPath = active;
+        fileEditorDirty = false;
+        fileCodeEl.value = 'Loading ' + active + '…';
+        updateFileEditorChrome();
+        if (currentServerProjectId) loadWorkspaceFile(active);
+      }
+      updateFileEditorChrome();
       updateBuildControls();
       if (liveViewAgent) renderLiveAgentPanel();
+    }
+
+    function normalizeClientWorkspacePath(input) {
+      const raw = String(input || '').replace(/\\/g, '/').trim().replace(/^\.\//, '');
+      if (!raw || raw.length > 400 || raw.startsWith('/') || /^[a-zA-Z]:\//.test(raw)) return null;
+      const parts = raw.split('/').filter(part => part && part !== '.');
+      if (!parts.length || parts.some(part => part === '..')) return null;
+      return parts.join('/');
+    }
+
+    function reloadWorkspacePreview() {
+      const base = currentServerProjectId ? currentProjectPreviewUrl() : '';
+      if (base && previewFrameEl) {
+        previewFrameEl.removeAttribute('srcdoc');
+        previewFrameEl.src = base + '?manual-edit=' + Date.now();
+        setPreviewAddress(base);
+      } else {
+        refreshPreview();
+      }
+    }
+
+    async function saveActiveWorkspaceFile() {
+      const path = outputState.activeFile;
+      if (!path) {
+        terminalLog('SYSTEM', 'No workspace file is selected to save.', 'warn');
+        return;
+      }
+      if (activeServerProjectId || buildActive) {
+        terminalLog('SYSTEM', 'Stop the active build/revision before manually editing workspace files.', 'warn');
+        return;
+      }
+      const meta = activeWorkspaceFileMeta();
+      if (meta && meta.editable === false) {
+        terminalLog('SYSTEM', path + ' is binary or too large for the text workspace.', 'warn');
+        return;
+      }
+      const content = fileCodeEl.value;
+      try {
+        if (currentServerProjectId) {
+          const response = await fetch('/api/project/' + encodeURIComponent(currentServerProjectId) + '/workspace-file', {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json', 'x-autobots-client': 'office-terminal' },
+            body: JSON.stringify({ path, content })
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status));
+        }
+        outputState.files[path] = content;
+        if (path === 'app/index.html') outputState.generatedApp = content;
+        fileEditorLoadedPath = path;
+        fileEditorDirty = false;
+        updateFileEditorChrome();
+        terminalLog('DEPLOY', 'Manual edit saved: ' + path, 'ok');
+        reloadWorkspacePreview();
+        if (currentServerProjectId) loadWorkspaceFileList(currentServerProjectId, { quiet: true });
+      } catch (err) {
+        terminalLog('SYSTEM', 'Could not save ' + path + ': ' + err.message, 'err');
+      }
+    }
+
+    async function reloadActiveWorkspaceFile() {
+      const path = outputState.activeFile;
+      if (!path) return;
+      if (fileEditorDirty && !window.confirm('Discard unsaved changes in ' + path + '?')) return;
+      if (currentServerProjectId) {
+        await loadWorkspaceFile(path, { force: true });
+      } else {
+        setFileEditorContent(path, outputState.files[path] || '');
+      }
+    }
+
+    async function createWorkspaceFile() {
+      if (!currentServerProjectId) {
+        terminalLog('SYSTEM', 'Open or build a server-backed project before creating workspace files.', 'warn');
+        return;
+      }
+      if (activeServerProjectId || buildActive) {
+        terminalLog('SYSTEM', 'Stop the active build/revision before creating workspace files.', 'warn');
+        return;
+      }
+      const input = window.prompt('New file path inside this workspace (example: css/custom.css):');
+      if (!input) return;
+      const path = normalizeClientWorkspacePath(input);
+      if (!path) {
+        terminalLog('SYSTEM', 'Invalid file path. Use a relative path inside the workspace, without "..".', 'warn');
+        return;
+      }
+      if (visibleWorkspacePaths().includes(path)) {
+        terminalLog('SYSTEM', path + ' already exists — opening it instead.', 'info');
+        chooseProjectFile(path);
+        return;
+      }
+      try {
+        const response = await fetch('/api/project/' + encodeURIComponent(currentServerProjectId) + '/workspace-file', {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json', 'x-autobots-client': 'office-terminal' },
+          body: JSON.stringify({ path, content: '', createOnly: true })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status));
+        outputState.files[path] = '';
+        outputState.activeFile = path;
+        fileEditorLoadedPath = null;
+        fileEditorDirty = false;
+        terminalLog('DEPLOY', 'Created workspace file: ' + path, 'ok');
+        await loadWorkspaceFileList(currentServerProjectId, { quiet: true });
+        renderProjectFiles();
+      } catch (err) {
+        terminalLog('SYSTEM', 'Could not create ' + path + ': ' + err.message, 'err');
+      }
     }
 
     function setPreviewAddress(url, label) {
@@ -3908,12 +4301,19 @@
 
     function beginProjectBuild(prompt) {
       activeServerProjectId = null;
-      currentServerProjectId = null;
+      setCurrentServerProjectId(null);
       outputState.buildNumber++;
       outputState.project = inferProject(prompt);
       outputState.files = {};
       outputState.activeFile = null;
       outputState.generatedApp = '';
+      outputState.external = false;
+      outputState.externalPath = '';
+      outputState.workspaceFiles = [];
+      outputState.workspaceBasePath = '';
+      fileEditorDirty = false;
+      fileEditorLoadedPath = null;
+      workspaceFileLoadToken++;
       outputState.degradedWarningShown = false;
       projectNameBadgeEl.textContent = outputState.project.name;
       projectNameBadgeEl.className = 'px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-semibold';
@@ -3967,6 +4367,7 @@
       STYLER: 'styler', CIRCUIT: 'circuit', PRISM: 'prism', REEL: 'reel', GITBOT: 'gitbot'
     };
     const serverAgentLiveActivity = {};
+    let lastServerOfficeAgent = null;
 
     function rememberServerAgentEvent(event) {
       if (!event || !event.agent || !event.message) return;
@@ -4022,11 +4423,28 @@
 
     function setServerOfficeWork(agent, message, detailMessage = '') {
       const workerId = SERVER_AGENT_MAP[agent];
-      clearServerOfficeWork(workerId);
       if (!workerId) return;
+      const stageLabel = message || 'Coordinating with the real agent backend';
       const worker = getWorker(workerId);
       if (!worker) return;
-      const stageLabel = message || 'Coordinating with the real agent backend';
+
+      if (lastServerOfficeAgent && lastServerOfficeAgent !== agent) {
+        const fromWorker = getWorker(SERVER_AGENT_MAP[lastServerOfficeAgent]);
+        const handoffType = ['DIRECTOR', 'ORACLE', 'SCRIBE', 'DEPLOY'].includes(agent) ? 'docs' : (agent === 'REEL' ? 'video' : 'code');
+        if (fromWorker && fromWorker.id !== worker.id && fromWorker.work && fromWorker.work.key === 'server' && !handoffs.some(h => h.from === fromWorker.id)) {
+          fromWorker.outbox.push({
+            to: worker.id,
+            type: handoffType,
+            label: 'Work handoff: ' + stageLabel,
+            bubbleA: 'Passing the workload to ' + worker.name + '…',
+            bubbleB: 'Got it — picking this up now.',
+            gives: null
+          });
+        }
+      }
+      lastServerOfficeAgent = agent;
+
+      clearServerOfficeWork(workerId);
       const label = detailMessage || stageLabel;
       const serverKey = agent + '::' + stageLabel;
       const existing = worker.work;
@@ -4063,13 +4481,20 @@
       latestServerLive = {};
       Object.keys(agentActivityHistory).forEach(agent => delete agentActivityHistory[agent]);
       activeServerProjectId = null;
-      currentServerProjectId = null;
+      setCurrentServerProjectId(null);
       const inferred = inferProject(prompt);
       outputState.buildNumber++;
       outputState.project = inferred;
       outputState.files = {};
       outputState.activeFile = null;
       outputState.generatedApp = '';
+      outputState.external = false;
+      outputState.externalPath = '';
+      outputState.workspaceFiles = [];
+      outputState.workspaceBasePath = '';
+      fileEditorDirty = false;
+      fileEditorLoadedPath = null;
+      workspaceFileLoadToken++;
       outputState.degradedWarningShown = false;
       projectNameBadgeEl.textContent = inferred.name;
       projectNameBadgeEl.className = 'px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30 text-[10px] font-semibold';
@@ -4115,6 +4540,7 @@
           name: project.name || prior.name,
           type: project.type || prior.type,
           slug: serverSlug(project.name || prior.name),
+          workspacePath: project.workspacePath || prior.workspacePath || null,
           degraded: !!project.degraded,
           degradedReasons: Array.isArray(project.degradedReasons) ? project.degradedReasons : []
         };
@@ -4126,10 +4552,13 @@
         if (project.degraded) {
           projectNameBadgeEl.className = 'px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-semibold';
         }
-        outputState.files = project.files || {};
+        outputState.external = !!project.external;
+        outputState.externalPath = project.externalPath || outputState.externalPath || '';
+        if (!project.external && project.workspacePath) outputState.workspaceBasePath = project.workspacePath;
+        if (!project.external) outputState.files = project.files || {};
         latestServerLive = project.live && typeof project.live === 'object' ? project.live : {};
         liveStreamSupported = Object.prototype.hasOwnProperty.call(project, 'live');
-        if (!outputState.activeFile || !outputState.files[outputState.activeFile]) {
+        if (!project.external && (!outputState.activeFile || !outputState.files[outputState.activeFile])) {
           outputState.activeFile = outputState.files['app/index.html'] ? 'app/index.html' : 'SPEC.md';
         }
         renderProjectFiles();
@@ -4153,7 +4582,8 @@
         }
 
         if (project.status === 'complete') {
-          refreshPreview();
+          loadWorkspaceFileList(id, { quiet: true, invalidateCache: !!project.external });
+          reloadWorkspacePreview();
           setOutputTab('preview');
           projectNameBadgeEl.className = project.degraded
             ? 'px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-semibold'
@@ -4196,14 +4626,9 @@
       }
     }
 
-    async function restoreLatestServerProject() {
+    async function restoreServerProjectById(projectId) {
       try {
-        const listResponse = await fetch('/api/projects', { cache: 'no-store' });
-        if (!listResponse.ok) return false;
-        const projectList = await listResponse.json();
-        if (!Array.isArray(projectList) || !projectList.length) return false;
-        const latest = projectList[0];
-        const response = await fetch('/api/project/' + encodeURIComponent(latest.id), { cache: 'no-store' });
+        const response = await fetch('/api/project/' + encodeURIComponent(projectId), { cache: 'no-store' });
         if (!response.ok) return false;
         const project = await response.json();
         const inferred = inferProject(project.prompt || 'restored app');
@@ -4213,16 +4638,24 @@
           name: project.name || inferred.name,
           type: project.type || inferred.type,
           slug: serverSlug(project.name || inferred.name),
+          workspacePath: project.workspacePath || null,
           degraded: !!project.degraded,
           degradedReasons: Array.isArray(project.degradedReasons) ? project.degradedReasons : []
         };
-        outputState.files = project.files || {};
+        outputState.external = !!project.external;
+        outputState.externalPath = project.externalPath || '';
+        outputState.workspaceFiles = [];
+        outputState.workspaceBasePath = project.external ? (project.externalPath || '') : (project.workspacePath || project.outputDir || '');
+        outputState.files = project.external ? {} : (project.files || {});
+        fileEditorDirty = false;
+        fileEditorLoadedPath = null;
+        workspaceFileLoadToken++;
         latestServerLive = project.live && typeof project.live === 'object' ? project.live : {};
         liveStreamSupported = Object.prototype.hasOwnProperty.call(project, 'live');
         outputState.activeFile = outputState.files['app/index.html'] ? 'app/index.html' : (outputState.files['SPEC.md'] ? 'SPEC.md' : Object.keys(outputState.files)[0] || null);
         outputState.generatedApp = outputState.files['app/index.html'] || '';
-        outputState.external = !!project.external;
-        currentServerProjectId = project.id;
+        setCurrentServerProjectId(project.id);
+        loadWorkspaceFileList(project.id, { quiet: true });
         activeServerProjectId = null;
         projectNameBadgeEl.textContent = outputState.project.name + (project.degraded ? ' • degraded' : '');
         projectNameBadgeEl.className = project.status === 'stopped' || project.status === 'error'
@@ -4255,9 +4688,32 @@
         updateBuildControls();
         return true;
       } catch (err) {
-        terminalLog('SYSTEM', 'Could not restore saved server projects: ' + err.message, 'warn');
+        terminalLog('SYSTEM', 'Could not restore saved server project: ' + err.message, 'warn');
         return false;
       }
+    }
+
+    async function restoreLatestServerProject() {
+      let projectId = rememberedServerProjectId();
+      if (!projectId && !serverProjectRestoreSuppressed()) {
+        try {
+          const listResponse = await fetch('/api/projects', { cache: 'no-store' });
+          if (listResponse.ok) {
+            const projectList = await listResponse.json();
+            const activeProject = Array.isArray(projectList)
+              ? projectList.find(project => project && (project.status === 'running' || project.status === 'stopping'))
+              : null;
+            projectId = activeProject ? activeProject.id : null;
+          }
+        } catch (_) {}
+      }
+      if (!projectId) return false;
+      const restored = await restoreServerProjectById(projectId);
+      if (!restored && rememberedServerProjectId() === projectId) {
+        suppressServerProjectRestore();
+        setCurrentServerProjectId(null);
+      }
+      return restored;
     }
 
     function hireSpecialists() {
@@ -4279,9 +4735,18 @@
     }
     initHireToggles();
 
-    async function beginServerProjectBuild(prompt, serverInfo) {
+    async function beginServerProjectBuild(prompt, serverInfo, options = {}) {
       const token = ++serverBuildToken;
+      const requestedWorkspacePath = String(options.workspacePath || '').trim();
+      if (requestedWorkspacePath && !serverInfo.customWorkspace) {
+        throw new Error('the running server does not support custom project folders yet — restart node server.js, then refresh this page');
+      }
       resetOutputForPrompt(prompt, 'Connected to the real Autobots agent server (' + serverInfo.provider + ' / ' + serverInfo.model + ').');
+      if (requestedWorkspacePath) {
+        outputState.project.workspacePath = requestedWorkspacePath;
+        outputState.workspaceBasePath = requestedWorkspacePath;
+        updateWorkspacePathLabel();
+      }
       botChatReply(getWorker('boss'), serverInfo.realAgents
         ? 'Real agent backend connected. I am sending this through the live sub-bot workflow now.'
         : 'Backend connected, but no model provider is configured. I will run the deterministic fallback workflow until you add credentials.');
@@ -4289,14 +4754,15 @@
       const response = await fetch('/api/build', {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-autobots-client': 'office-terminal' },
-        body: JSON.stringify({ prompt, ...hireSpecialists() })
+        body: JSON.stringify({ prompt, ...hireSpecialists(), ...(requestedWorkspacePath ? { workspacePath: requestedWorkspacePath } : {}) })
       });
-      if (!response.ok) throw new Error('backend build request failed with HTTP ' + response.status);
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || ('backend build request failed with HTTP ' + response.status));
       activeServerProjectId = data.id;
-      currentServerProjectId = data.id;
+      setCurrentServerProjectId(data.id);
       updateBuildControls();
       terminalLog('SYSTEM', 'Server accepted build ' + data.id + ' using provider ' + data.provider + '.', 'ok');
+      if (requestedWorkspacePath) terminalLog('SYSTEM', 'Project folder target: ' + requestedWorkspacePath, 'info');
       pollServerProject(data.id, token);
     }
 
@@ -4462,14 +4928,24 @@
       }
       if (!serverInfo) {
         if (options.serverOnly) throw new Error('Autobots server is not reachable');
+        if (options.workspacePath) {
+          terminalLog('SYSTEM', 'Cannot write to a real project folder because the Autobots server is offline. Start server.js and try again.', 'err');
+          setOutputTab('terminal');
+          return;
+        }
         beginProjectBuild(prompt);
         return;
       }
       try {
-        await beginServerProjectBuild(prompt, serverInfo);
+        await beginServerProjectBuild(prompt, serverInfo, options);
       } catch (err) {
         clearServerOfficeWork();
         if (options.serverOnly) throw err;
+        if (options.workspacePath) {
+          terminalLog('SYSTEM', 'Custom project folder build failed before generation: ' + err.message, 'err');
+          setOutputTab('terminal');
+          return;
+        }
         if (autoRetryEnabled) {
           terminalLog('SYSTEM', 'Real backend unavailable (' + err.message + '). Auto retry will keep trying the server build.', 'warn');
           scheduleAutoRetry('the initial build request failed');
@@ -4646,12 +5122,23 @@
       serverBuildToken++;
       cancelPendingAutoRetry();
       autoRetryAttempt = 0;
+      clearServerAgentLiveActivity();
+      latestServerLive = {};
+      Object.keys(agentActivityHistory).forEach(agent => delete agentActivityHistory[agent]);
       activeServerProjectId = null;
-      currentServerProjectId = null;
+      suppressServerProjectRestore();
+      setCurrentServerProjectId(null);
       outputState.project = null;
       outputState.files = {};
       outputState.activeFile = null;
       outputState.generatedApp = '';
+      outputState.external = false;
+      outputState.externalPath = '';
+      outputState.workspaceFiles = [];
+      outputState.workspaceBasePath = '';
+      fileEditorDirty = false;
+      fileEditorLoadedPath = null;
+      workspaceFileLoadToken++;
       outputState.degradedWarningShown = false;
       projectNameBadgeEl.textContent = 'waiting for prompt';
       projectNameBadgeEl.className = 'px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[10px] font-semibold';
@@ -4660,6 +5147,28 @@
       refreshPreview();
       setOutputTab('terminal');
       updateBuildControls();
+    }
+
+    function restartWorkspace() {
+      if (activeServerProjectId || (outputState.project && buildActive)) {
+        terminalLog('SYSTEM', 'Stop the active build before starting a fresh workspace.', 'warn');
+        setOutputTab('terminal');
+        return;
+      }
+      const hasProject = !!(currentServerProjectId || outputState.project);
+      if (hasProject) {
+        const confirmed = window.confirm('Start a fresh workspace? The current project will not be deleted, but this browser will no longer reopen it automatically.');
+        if (!confirmed) return;
+      }
+      revisionQueue.length = 0;
+      clearElementTarget();
+      clearCurrentProjectOutput();
+      terminalPaneEl.innerHTML = '';
+      if (sprintBadgeEl) sprintBadgeEl.classList.add('hidden');
+      stageLabelEl.textContent = 'Waiting for your prompt';
+      terminalLog('SYSTEM', 'Fresh workspace ready. Previous projects will not reopen automatically; describe a new app or use Start a Project.', 'ok');
+      logActivity('SYSTEM', 'DIRECTOR', '🧹 Workspace reset for a new project', 'sky');
+      setOutputTab('terminal');
     }
 
     async function deleteCurrentProject() {
@@ -4676,8 +5185,11 @@
       const projectId = currentServerProjectId;
       const projectName = outputState.project ? outputState.project.name : projectId;
       const serverBacked = !!projectId;
+      const customWorkspacePath = outputState.project && outputState.project.workspacePath;
       const confirmed = window.confirm(serverBacked
-        ? 'Delete "' + projectName + '" permanently? This removes the saved project files from builds/' + projectId + '.'
+        ? customWorkspacePath
+          ? 'Remove "' + projectName + '" from Dev Office? Your real project folder will NOT be deleted: ' + customWorkspacePath
+          : 'Delete "' + projectName + '" permanently? This removes the saved project files from builds/' + projectId + '.'
         : 'Delete the current local project output? This only clears the browser workspace.');
       if (!confirmed) return;
 
@@ -4690,7 +5202,9 @@
           const data = await response.json().catch(() => ({}));
           if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status));
           clearCurrentProjectOutput();
-          terminalLog('SYSTEM', 'Deleted project ' + projectId + ' and removed its saved files.', 'ok');
+          terminalLog('SYSTEM', data.workspacePreserved
+            ? 'Removed project ' + projectId + ' from Dev Office. Real folder preserved: ' + (data.workspacePath || customWorkspacePath)
+            : 'Deleted project ' + projectId + ' and removed its saved files.', 'ok');
         } catch (err) {
           terminalLog('SYSTEM', 'Delete failed: ' + err.message, 'err');
           setOutputTab('terminal');
@@ -4778,10 +5292,26 @@
 
     if (btnStopBuildEl) btnStopBuildEl.addEventListener('click', stopCurrentBuild);
     if (btnRetryBuildEl) btnRetryBuildEl.addEventListener('click', retryCurrentBuild);
+    if (btnNewWorkspaceEl) btnNewWorkspaceEl.addEventListener('click', restartWorkspace);
     if (btnClearTerminalEl) btnClearTerminalEl.addEventListener('click', () => {
       terminalPaneEl.innerHTML = '';
       terminalPaneEl.scrollTop = 0;
     });
+    if (fileCodeEl) fileCodeEl.addEventListener('input', () => {
+      if (!outputState.activeFile || fileCodeEl.readOnly) return;
+      fileEditorDirty = true;
+      updateFileEditorChrome();
+    });
+    if (fileCodeEl) fileCodeEl.addEventListener('keydown', event => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        saveActiveWorkspaceFile();
+      }
+    });
+    if (btnSaveWorkspaceFileEl) btnSaveWorkspaceFileEl.addEventListener('click', saveActiveWorkspaceFile);
+    if (btnReloadWorkspaceFileEl) btnReloadWorkspaceFileEl.addEventListener('click', reloadActiveWorkspaceFile);
+    if (btnNewWorkspaceFileEl) btnNewWorkspaceFileEl.addEventListener('click', createWorkspaceFile);
+    if (btnRevealWorkspaceEl) btnRevealWorkspaceEl.addEventListener('click', revealWorkspaceFolder);
     if (btnAutoRetryBuildEl) btnAutoRetryBuildEl.addEventListener('click', async () => {
       autoRetryEnabled = !autoRetryEnabled;
       try {
@@ -4839,7 +5369,7 @@
         if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status));
         terminalLog('SYSTEM', 'External project opened as ' + data.name + ' (' + data.id + ')' + (data.hasGit ? ' — git repo detected, revisions auto-snapshot' : '') + '.', 'ok');
         terminalLog('FORGE', 'Type any change request in the terminal — I will edit the files directly in your folder.', 'info');
-        await restoreLatestServerProject();
+        await restoreServerProjectById(data.id);
       } catch (err) {
         terminalLog('SYSTEM', 'Open folder failed: ' + err.message, 'err');
       }
@@ -4991,6 +5521,20 @@
           w.bubble = 'Done! ✅';
           w.bubbleTimer = 3;
         }
+      } else if (key !== 'approve') {
+        const recipientId = w.id === 'boss' ? 'dev' : 'boss';
+        const recipient = getWorker(recipientId);
+        if (recipient && recipient.id !== w.id) {
+          logActivity(w.name, recipient.name, '✅ ' + customLabel + ' — delivered in person', 'emerald');
+          w.outbox.push({
+            to: recipient.id,
+            type: 'docs',
+            label: 'Result: ' + customLabel.slice(0, 42),
+            bubbleA: 'All done — bringing it over! ✅',
+            bubbleB: 'Thanks — got it!',
+            gives: null
+          });
+        }
       }
     }
 
@@ -5128,22 +5672,29 @@
               sender.state = 'transit';
             }
           }
-        } else if (h.phase === 'talk') {
+        } else if (h.phase === 'talk' || h.phase === 'pass') {
           h.timer -= dt;
-          if (!h.saidA) {
-            h.saidA = true;
-            sender.bubble = h.spec.bubbleA;
-            sender.bubbleTimer = 2.2;
-          }
-          if (!h.saidB && h.timer < 1.3) {
-            h.saidB = true;
-            target.bubble = h.spec.bubbleB;
-            target.bubbleTimer = 2.2;
-          }
-          if (h.timer <= 0) {
-            // Deliver! envelope sparkle + grant work / count join input
+          if (h.phase === 'talk') {
+            if (!h.saidA) {
+              h.saidA = true;
+              sender.bubble = h.spec.bubbleA;
+              sender.bubbleTimer = 2.2;
+            }
+            if (!h.saidB && h.timer < 1.3) {
+              h.saidB = true;
+              target.bubble = h.spec.bubbleB;
+              target.bubbleTimer = 2.2;
+            }
+            if (h.timer <= 0) {
+              h.phase = 'pass';
+              h.timer = 0.85;
+              h.passFrom = { x: sender.x, y: sender.y };
+              h.passTo = { x: target.x, y: target.y };
+            }
+          } else if (h.timer <= 0) {
+            // Deliver! packet arrival sparkle + grant work / count join input
             const meta = PACKET_STYLE[h.spec.type] || PACKET_STYLE.specs;
-            spawnSparkle((sender.x + target.x) / 2, (sender.y + target.y) / 2 - 10, meta.color);
+            spawnSparkle(target.x, target.y - 24, meta.color);
 
             const gives = h.spec.gives;
             if (gives) {
@@ -5237,6 +5788,134 @@
       }
     }
 
+    let pingPongMatch = null;
+
+    function recSpotKey(spot) {
+      return spot.spotId || spot.kind;
+    }
+
+    function workerAtRecSpot(worker, spot) {
+      return !!worker && worker.state === 'rec' && worker.recSpot === recSpotKey(spot) && Math.hypot(worker.x - spot.x, worker.y - spot.y) < 13;
+    }
+
+    function pingPongPlayers() {
+      return REC_SPOTS
+        .filter(spot => spot.kind === 'pingpong')
+        .map(spot => WORKERS.find(worker => workerAtRecSpot(worker, spot)))
+        .filter(Boolean);
+    }
+
+    function workerAvailableForPingPong(worker, excludeId) {
+      if (!worker || worker.id === excludeId || worker.work || worker.outbox.length || worker.customQueue.length) return false;
+      if (!['desk', 'wander'].includes(worker.state) || worker.goal || worker.waypoints.length) return false;
+      if (handoffs.some(h => h.from === worker.id || h.to === worker.id)) return false;
+      if (directorMeeting && (worker.id === 'boss' || worker.id === directorMeeting.attendeeId)) return false;
+      return true;
+    }
+
+    function tryStartPingPongMatch(initiator) {
+      if (buildActive || pingPongMatch || pingPongPlayers().length || !workerAvailableForPingPong(initiator)) return false;
+      const candidates = WORKERS.filter(worker => workerAvailableForPingPong(worker, initiator.id));
+      if (!candidates.length) return false;
+      candidates.sort((a, b) => Math.hypot(a.x - initiator.x, a.y - initiator.y) - Math.hypot(b.x - initiator.x, b.y - initiator.y));
+      const nearbyCandidates = candidates.slice(0, Math.min(4, candidates.length));
+      const partner = nearbyCandidates[Math.floor(Math.random() * nearbyCandidates.length)];
+      const leftSpot = REC_SPOTS.find(spot => spot.spotId === 'pingpong-left');
+      const rightSpot = REC_SPOTS.find(spot => spot.spotId === 'pingpong-right');
+      pingPongMatch = {
+        left: initiator.id,
+        right: partner.id,
+        phase: 'forming',
+        formTimer: 18,
+        rallyTimer: 9 + Math.random() * 5,
+        saidStart: false
+      };
+      [
+        { worker: initiator, spot: leftSpot, facing: 'right' },
+        { worker: partner, spot: rightSpot, facing: 'left' }
+      ].forEach(entry => {
+        entry.worker.recSpot = recSpotKey(entry.spot);
+        entry.worker.recSpotData = entry.spot;
+        entry.worker.idleTimer = 999;
+        entry.worker.activityText = 'Heading to a ping-pong match in the Rec Room';
+        sendTo(entry.worker, entry.spot.x, entry.spot.y, { type: 'rec', spot: entry.spot }, entry.facing, 'PING-PONG MATCH');
+      });
+      logActivity(initiator.name, partner.name, '🏓 Ping-pong match starting in the Rec Room!', 'emerald');
+      return true;
+    }
+
+    function endPingPongMatch() {
+      if (!pingPongMatch) return;
+      const ids = [pingPongMatch.left, pingPongMatch.right];
+      pingPongMatch = null;
+      ids.forEach(id => {
+        const worker = getWorker(id);
+        if (!worker) return;
+        const pingPongGoal = worker.goal?.type === 'rec' && worker.goal.spot?.kind === 'pingpong';
+        const pingPongSpot = worker.recSpot && worker.recSpot.startsWith('pingpong-');
+        if (!pingPongGoal && !pingPongSpot) return;
+        worker.recSpot = null;
+        worker.recSpotData = null;
+        worker.idleTimer = 0.8 + Math.random() * 1.8;
+        if (pingPongGoal) {
+          worker.goal = null;
+          worker.destination = null;
+          worker.waypoints = [];
+        }
+        if (!worker.work && (worker.state === 'rec' || (worker.state === 'transit' && pingPongGoal))) {
+          worker.state = 'wander';
+          worker.status = 'WRAPPING UP';
+          worker.activityText = 'Finishing the ping-pong break';
+        }
+      });
+    }
+
+    function updatePingPongMatch(dt) {
+      if (!pingPongMatch) return;
+      const leftSpot = REC_SPOTS.find(spot => spot.spotId === 'pingpong-left');
+      const rightSpot = REC_SPOTS.find(spot => spot.spotId === 'pingpong-right');
+      const left = getWorker(pingPongMatch.left);
+      const right = getWorker(pingPongMatch.right);
+      if (!left || !right || huddleActive || buildActive || left.work || right.work) {
+        endPingPongMatch();
+        return;
+      }
+      const interrupted = [left, right].some(worker =>
+        worker.state === 'chat' || handoffs.some(h => h.from === worker.id || h.to === worker.id)
+      );
+      if (interrupted) {
+        endPingPongMatch();
+        return;
+      }
+      const leftReady = workerAtRecSpot(left, leftSpot);
+      const rightReady = workerAtRecSpot(right, rightSpot);
+      if (leftReady && rightReady) {
+        pingPongMatch.phase = 'playing';
+        left.idleTimer = 999;
+        right.idleTimer = 999;
+        faceTowards(left, right.x, right.y);
+        faceTowards(right, left.x, left.y);
+        if (!pingPongMatch.saidStart) {
+          pingPongMatch.saidStart = true;
+          left.bubble = 'My serve! 🏓';
+          left.bubbleTimer = 2.2;
+          right.bubble = 'Bring it!';
+          right.bubbleTimer = 2.2;
+        }
+        pingPongMatch.rallyTimer -= dt;
+        if (pingPongMatch.rallyTimer <= 0) {
+          left.bubble = 'Good game!';
+          left.bubbleTimer = 2;
+          right.bubble = 'Rematch later 😄';
+          right.bubbleTimer = 2;
+          endPingPongMatch();
+        }
+      } else {
+        pingPongMatch.formTimer -= dt;
+        if (pingPongMatch.formTimer <= 0) endPingPongMatch();
+      }
+    }
+
     // =========================================================================
     // IDLE LIFE — professional by default: stay at the workstation, with only
     // occasional short breaks or office walks when no pipeline work is waiting.
@@ -5283,12 +5962,15 @@
         w.idleTimer = 6 + Math.random() * 6;
       } else if (roll < 0.58) {
         // Occasional controlled break — recreation is no longer the default migration.
-        const freeSpots = REC_SPOTS.filter(s => {
-          const taken = WORKERS.some(o => o !== w && o.recSpot === s.kind && Math.hypot(o.x - s.x, o.y - s.y) < 20);
+        if (Math.random() < 0.24 && tryStartPingPongMatch(w)) return;
+        const casualSpots = REC_SPOTS.filter(s => s.kind !== 'pingpong');
+        const freeSpots = casualSpots.filter(s => {
+          const key = recSpotKey(s);
+          const taken = WORKERS.some(o => o !== w && o.recSpot === key && Math.hypot(o.x - s.x, o.y - s.y) < 20);
           return !taken;
         });
-        const spot = (freeSpots.length ? freeSpots : REC_SPOTS)[Math.floor(Math.random() * (freeSpots.length ? freeSpots.length : REC_SPOTS.length))];
-        w.recSpot = spot.kind;
+        const spot = (freeSpots.length ? freeSpots : casualSpots)[Math.floor(Math.random() * (freeSpots.length ? freeSpots.length : casualSpots.length))];
+        w.recSpot = recSpotKey(spot);
         w.recSpotData = spot;
         w.activityText = 'Taking a short break in the Rec Room';
         sendTo(w, spot.x, spot.y, { type: 'rec', spot }, 'up', 'SHORT BREAK');
@@ -5363,6 +6045,7 @@
 
     function workerBusyWithPipeline(w) {
       return !!(w.work || w.outbox.length > 0 || w.customQueue.length > 0 ||
+        (pingPongMatch && (w.id === pingPongMatch.left || w.id === pingPongMatch.right)) ||
         handoffs.some(h => h.from === w.id || h.to === w.id));
     }
 
@@ -5598,6 +6281,7 @@
       }
 
       updateDirectorMeeting(scaledDt);
+      updatePingPongMatch(scaledDt);
 
       // Post-release retro pause, then the next sprint starts automatically
       if (releaseTimer > 0) {
@@ -5958,117 +6642,168 @@
       drawPixelRect(x + 17 * s, baseY - 11 * s, 3 * s, 14 * s, '#f8fafc');
     }
 
-    function drawWorkstation(x, y, dual = true, hasMug = false, hasGamepad = false, screenMode = 'code', downFacing = false) {
+    function monitorAccent(screenMode) {
+      return {
+        ui: '#38bdf8',
+        chart: '#fbbf24',
+        video: '#f472b6',
+        css: '#e879f9',
+        qa: '#f59e0b',
+        git: '#94a3b8',
+        code: '#22c55e'
+      }[screenMode] || '#22c55e';
+    }
+
+    function drawMonitorUnit(mx, my, screenMode = 'code', compact = false, downFacing = true, active = false) {
+      const mw = compact ? 38 : 48;
+      const mh = compact ? 26 : 30;
+      const accent = monitorAccent(screenMode);
+      if (active) {
+        const pulse = 0.62 + Math.sin(simTime * 5.2 + mx * 0.31) * 0.28;
+        ctx.save();
+        ctx.shadowColor = accent;
+        ctx.shadowBlur = 18;
+        ctx.globalAlpha = 0.16 * pulse;
+        ctx.fillStyle = accent;
+        ctx.fillRect(mx - mw / 2 - 7, my - mh / 2 - 7, mw + 14, mh + 14);
+        ctx.globalAlpha = 0.10 * pulse;
+        ctx.fillRect(mx - mw / 2 - 13, my - mh / 2 - 13, mw + 26, mh + 26);
+        ctx.restore();
+      }
+      drawPixelRect(mx - 4, my + mh * 0.38, 8, 6, '#334155', '#0f172a', 1.5);
+      drawPixelRect(mx - 10, my + mh * 0.5, 20, 4, '#475569', '#0f172a', 1.5);
+      drawPixelRect(mx - mw / 2, my - mh / 2, mw, mh, '#1e293b', '#0f172a', 2);
+      if (downFacing) {
+        drawPixelRect(mx - mw / 2 + 4, my - mh / 2 + 4, mw - 8, mh - 8, '#334155', '#0f172a', 1.5);
+        drawPixelRect(mx - mw / 2 + 8, my - mh / 2 + 7, mw - 16, mh - 15, '#475569');
+        ctx.fillStyle = '#1e293b';
+        for (let vent = 0; vent < 4; vent++) ctx.fillRect(mx - 10 + vent * 6, my - 2, 3, 5);
+        ctx.fillStyle = '#64748b';
+        ctx.beginPath();
+        ctx.arc(mx, my + 1, 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = accent;
+        ctx.fillRect(mx + mw / 2 - 7, my + mh / 2 - 6, 2, 2);
+        ctx.fillStyle = accent + '33';
+        ctx.fillRect(mx - mw / 2 + 3, my + mh / 2 - 3, mw - 6, 2);
+        return;
+      }
+
+      ctx.save();
+      ctx.shadowColor = accent;
+      ctx.shadowBlur = active ? 16 : 7;
+      drawPixelRect(mx - mw / 2 + 4, my - mh / 2 + 4, mw - 8, mh - 8, screenMode === 'ui' ? '#e0f2fe' : '#0f172a');
+      ctx.restore();
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      for (let scan = 0; scan < 4; scan++) ctx.fillRect(mx - mw / 2 + 4, my - mh / 2 + 7 + scan * 4, mw - 8, 1);
+
+      const pulse = Math.floor(simTime * 4) % 4;
+      if (screenMode === 'ui' || screenMode === 'css') {
+        drawPixelRect(mx - mw / 2 + 7, my - mh / 2 + 7, 12, mh - 15, screenMode === 'css' ? '#e879f9' : '#38bdf8');
+        drawPixelRect(mx + 1, my - mh / 2 + 7, 14, 6, '#f472b6');
+        drawPixelRect(mx + 1, my + 1, 14, 6, '#fbbf24');
+      } else if (screenMode === 'chart' || screenMode === 'qa') {
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(mx - 14, my + 3, 4, 5);
+        ctx.fillStyle = screenMode === 'qa' ? '#f59e0b' : '#34d399';
+        ctx.fillRect(mx - 8, my - 2, 4, 10);
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(mx - 2, my - 6, 4, 14);
+        ctx.fillStyle = '#f472b6';
+        ctx.fillRect(mx + 4, my, 4, 8);
+      } else if (screenMode === 'video') {
+        drawPixelRect(mx - mw / 2 + 6, my - mh / 2 + 6, mw - 12, 11, '#6366f1');
+        ctx.fillStyle = '#f43f5e';
+        ctx.fillRect(mx - mw / 2 + 6, my + 5, mw - 12, 3);
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(mx - mw / 2 + 6 + (pulse * 7), my + 4, 3, 5);
+      } else {
+        const colors = screenMode === 'git'
+          ? ['#f97316', '#94a3b8', '#22c55e', '#38bdf8']
+          : ['#34d399', '#38bdf8', '#fbbf24', '#c084fc'];
+        for (let r = 0; r < 4; r++) {
+          const len = 12 + ((r * 7 + pulse * 5) % Math.max(12, mw - 20));
+          ctx.fillStyle = colors[(r + pulse) % colors.length];
+          ctx.fillRect(mx - mw / 2 + 7, my - mh / 2 + 7 + r * 4, len, 2.5);
+        }
+      }
+    }
+
+    function drawDeskMug(x, y) {
+      drawPixelRect(x - 4, y - 5, 9, 10, '#f8fafc', '#334155', 1.5);
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(x - 2, y - 4, 5, 3);
+      ctx.strokeStyle = 'rgba(226,232,240,0.58)';
+      ctx.lineWidth = 1.2;
+      for (let wisp = 0; wisp < 2; wisp++) {
+        const steamX = x - 1 + wisp * 4;
+        const drift = Math.sin(simTime * 2.6 + wisp) * 1.5;
+        ctx.beginPath();
+        ctx.moveTo(steamX, y - 7);
+        ctx.quadraticCurveTo(steamX + drift, y - 11, steamX - drift, y - 15);
+        ctx.stroke();
+      }
+    }
+
+    function drawDeskGamepad(x, y) {
+      drawPixelRect(x - 7, y - 4, 14, 9, '#334155', '#0f172a', 1.5);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(x - 5, y - 1, 3, 3);
+      ctx.fillStyle = '#f43f5e';
+      ctx.fillRect(x + 3, y - 1, 3, 3);
+    }
+
+    function drawWorkstationPod(pod) {
+      const width = pod.w || 136;
+      const left = pod.x - width / 2;
+      const y = pod.y;
+      const seatCount = pod.seats.length;
+      const compact = seatCount > 1;
       ctx.fillStyle = 'rgba(0,0,0,0.18)';
       ctx.beginPath();
-      ctx.ellipse(x, y + 28, 72, 10, 0, 0, Math.PI * 2);
+      ctx.ellipse(pod.x, y + 28, width / 2 + 8, 10, 0, 0, Math.PI * 2);
       ctx.fill();
-      drawPixelRect(x - 68, y - 22, 136, 48, '#b9783f', '#451a03', 2);
-      drawPixelRect(x - 66, y - 20, 132, 11, '#d69e66');
-      drawPixelRect(x - 66, y - 20, 132, 3, '#edb783');
-      drawPixelRect(x - 66, y - 8, 132, 3, '#8f552c');
-      drawPixelRect(x - 64, y + 4, 30, 10, '#a86f3c', '#451a03', 1.5);
-      drawPixelRect(x - 64, y + 14, 30, 10, '#a86f3c', '#451a03', 1.5);
-      drawPixelRect(x + 34, y + 4, 30, 10, '#a86f3c', '#451a03', 1.5);
-      drawPixelRect(x + 34, y + 14, 30, 10, '#a86f3c', '#451a03', 1.5);
+      drawPixelRect(left, y - 22, width, 48, '#b9783f', '#451a03', 2);
+      drawPixelRect(left + 2, y - 20, width - 4, 11, '#d69e66');
+      drawPixelRect(left + 2, y - 20, width - 4, 3, '#edb783');
+      drawPixelRect(left + 2, y - 8, width - 4, 3, '#8f552c');
+      const drawerW = Math.min(30, Math.max(20, width * 0.2));
+      drawPixelRect(left + 4, y + 4, drawerW, 10, '#a86f3c', '#451a03', 1.5);
+      drawPixelRect(left + 4, y + 14, drawerW, 10, '#a86f3c', '#451a03', 1.5);
+      drawPixelRect(left + width - drawerW - 4, y + 4, drawerW, 10, '#a86f3c', '#451a03', 1.5);
+      drawPixelRect(left + width - drawerW - 4, y + 14, drawerW, 10, '#a86f3c', '#451a03', 1.5);
       ctx.fillStyle = '#fbbf24';
-      ctx.fillRect(x - 50, y + 8, 4, 2);
-      ctx.fillRect(x - 50, y + 18, 4, 2);
-      ctx.fillRect(x + 48, y + 8, 4, 2);
-      ctx.fillRect(x + 48, y + 18, 4, 2);
-
-      drawPixelRect(x - 23, y - 14, 46, 8, '#263241', '#0f172a', 1.5);
-      ctx.fillStyle = '#94a3b8';
-      for (let key = 0; key < 9; key++) ctx.fillRect(x - 19 + key * 4.5, y - 12, 3, 2);
-      ctx.fillRect(x - 12, y - 9, 20, 2);
-      drawPixelRect(x + 28, y - 13, 8, 10, '#1e293b', '#0f172a', 1.5);
-      drawPixelRect(x + 30, y - 11, 4, 4, '#475569');
-
-      const drawMonitor = (mx, my, angleOffset = 0) => {
-        drawPixelRect(mx - 4, my + 12, 8, 6, '#334155', '#0f172a', 1.5);
-        drawPixelRect(mx - 10, my + 16, 20, 4, '#475569', '#0f172a', 1.5);
-        drawPixelRect(mx - 24, my - 16 + angleOffset, 48, 30, '#1e293b', '#0f172a', 2);
-        if (downFacing) {
-          drawPixelRect(mx - 20, my - 12 + angleOffset, 40, 22, '#334155', '#0f172a', 1.5);
-          drawPixelRect(mx - 15, my - 8 + angleOffset, 30, 12, '#475569');
-          ctx.fillStyle = '#1e293b';
-          for (let vent = 0; vent < 4; vent++) ctx.fillRect(mx - 10 + vent * 6, my - 5 + angleOffset, 3, 6);
-          ctx.fillStyle = '#64748b';
-          ctx.beginPath();
-          ctx.arc(mx, my - 1 + angleOffset, 3, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#22c55e';
-          ctx.fillRect(mx + 16, my + 7 + angleOffset, 2, 2);
-          return;
-        }
-        ctx.save();
-        ctx.shadowColor = screenMode === 'ui' ? '#7dd3fc' : '#22c55e';
-        ctx.shadowBlur = 7;
-        drawPixelRect(mx - 20, my - 12 + angleOffset, 40, 22, screenMode === 'ui' ? '#e0f2fe' : '#0f172a');
-        ctx.restore();
-        ctx.fillStyle = 'rgba(255,255,255,0.08)';
-        for (let scan = 0; scan < 4; scan++) ctx.fillRect(mx - 20, my - 9 + scan * 5 + angleOffset, 40, 1);
-
-        const pulse = Math.floor(simTime * 4) % 4;
-        if (screenMode === 'ui') {
-          drawPixelRect(mx - 17, my - 9 + angleOffset, 14, 16, '#38bdf8');
-          drawPixelRect(mx, my - 9 + angleOffset, 17, 7, '#f472b6');
-          drawPixelRect(mx, my + angleOffset, 17, 7, '#fbbf24');
-        } else if (screenMode === 'chart') {
-          ctx.fillStyle = '#38bdf8';
-          ctx.fillRect(mx - 16, my + 2, 5, 6);
-          ctx.fillStyle = '#34d399';
-          ctx.fillRect(mx - 9, my - 4, 5, 12);
-          ctx.fillStyle = '#fbbf24';
-          ctx.fillRect(mx - 2, my - 8, 5, 16);
-          ctx.fillStyle = '#f472b6';
-          ctx.fillRect(mx + 5, my - 2, 5, 10);
-        } else if (screenMode === 'video') {
-          drawPixelRect(mx - 18, my - 10 + angleOffset, 36, 13, '#6366f1');
-          ctx.fillStyle = '#f43f5e';
-          ctx.fillRect(mx - 18, my + 5 + angleOffset, 36, 3);
-          ctx.fillStyle = '#fbbf24';
-          ctx.fillRect(mx - 18 + (pulse * 8), my + 4 + angleOffset, 3, 5);
-        } else {
-          const colors = ['#34d399', '#38bdf8', '#fbbf24', '#c084fc'];
-          for (let r = 0; r < 4; r++) {
-            const len = 14 + ((r * 7 + pulse * 5) % 20);
-            ctx.fillStyle = colors[(r + pulse) % colors.length];
-            ctx.fillRect(mx - 17, my - 9 + r * 4.5 + angleOffset, len, 2.5);
-          }
-        }
-      };
-
-      const monitorY = y + (downFacing ? -14 : -34);
-      if (dual) {
-        drawMonitor(x - 27, monitorY, 0);
-        drawMonitor(x + 27, monitorY, 0);
-      } else {
-        drawMonitor(x, monitorY, 0);
-      }
-
-      if (hasMug) {
-        drawPixelRect(x + 48, y - 16, 9, 10, '#f8fafc', '#334155', 1.5);
-        ctx.fillStyle = '#78350f';
-        ctx.fillRect(x + 50, y - 15, 5, 3);
-        ctx.strokeStyle = 'rgba(226,232,240,0.58)';
-        ctx.lineWidth = 1.2;
-        for (let wisp = 0; wisp < 2; wisp++) {
-          const steamX = x + 50 + wisp * 4;
-          const drift = Math.sin(simTime * 2.6 + wisp) * 1.5;
-          ctx.beginPath();
-          ctx.moveTo(steamX, y - 18);
-          ctx.quadraticCurveTo(steamX + drift, y - 22, steamX - drift, y - 26);
-          ctx.stroke();
+      ctx.fillRect(left + 14, y + 8, 4, 2);
+      ctx.fillRect(left + 14, y + 18, 4, 2);
+      ctx.fillRect(left + width - 18, y + 8, 4, 2);
+      ctx.fillRect(left + width - 18, y + 18, 4, 2);
+      if (seatCount > 1) {
+        for (let split = 1; split < seatCount; split++) {
+          const splitX = left + (width / seatCount) * split;
+          drawPixelRect(splitX - 1, y - 8, 2, 32, 'rgba(69,26,3,0.25)');
         }
       }
-      if (hasGamepad) {
-        drawPixelRect(x + 36, y - 15, 14, 9, '#334155', '#0f172a', 1.5);
-        ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(x + 38, y - 12, 3, 3);
-        ctx.fillStyle = '#f43f5e';
-        ctx.fillRect(x + 45, y - 12, 3, 3);
-      }
+
+      pod.seats.forEach((seat, index) => {
+        const sx = Math.round(pod.x + seat.offset);
+        const accessoryX = sx + (seatCount === 1 ? 42 : (index === 0 ? -31 : 31));
+        if (seat.mug) drawDeskMug(accessoryX, y - 11);
+        if (seat.gamepad) drawDeskGamepad(accessoryX, y - 10);
+      });
+    }
+
+    function drawWorkstationMonitors() {
+      WORKSTATION_PODS.forEach(pod => {
+        const y = pod.y;
+        const seatCount = pod.seats.length;
+        const compact = seatCount > 1;
+        pod.seats.forEach(seat => {
+          const sx = Math.round(pod.x + seat.offset);
+          const worker = getWorker(seat.worker);
+          const working = !!(worker && worker.work && worker.state === 'desk' && !(worker.waypoints || []).length && worker.facing === 'down' && Math.hypot(worker.x - worker.homeX, worker.y - worker.homeY) < 24);
+          drawMonitorUnit(sx, y - 23, seat.screen || 'code', compact, true, working);
+        });
+      });
     }
 
     function drawChairBack(x, y, color) {
@@ -6093,7 +6828,7 @@
       WORKERS.forEach(w => {
         const atDesk = Math.hypot(w.x - w.homeX, w.y - w.homeY) < 26;
         if (!atDesk) {
-          const chairY = w.homeY + (deskFacing(w) === 'up' ? 14 : -2);
+          const chairY = w.homeY + (deskFacing(w) === 'up' ? 14 : -22);
           drawChairBack(w.homeX, chairY, w.chairColor);
         }
       });
@@ -6200,28 +6935,30 @@
       drawPixelRect(535, 170, 10, 5, '#dc2626', '#7f1d1d', 1);
 
       ROOMS.forEach(room => {
-        drawPixelRect(room.x, room.y, room.w, 86, room.wallColor);
+        const wallH = 43;
+        const floorY = room.y + 47;
+        drawPixelRect(room.x, room.y, room.w, wallH, room.wallColor);
         ctx.fillStyle = 'rgba(255,255,255,0.07)';
-        ctx.fillRect(room.x, room.y, room.w, 18);
+        ctx.fillRect(room.x, room.y, room.w, 10);
         ctx.fillStyle = 'rgba(0,0,0,0.12)';
-        ctx.fillRect(room.x, room.y + 62, room.w, 24);
+        ctx.fillRect(room.x, room.y + 28, room.w, 15);
         ctx.fillStyle = room.wallStripe;
         for (let sx = room.x + 16; sx < room.x + room.w; sx += 28) {
-          ctx.fillRect(sx, room.y, 4, 86);
+          ctx.fillRect(sx, room.y, 4, wallH);
           ctx.fillStyle = 'rgba(255,255,255,0.08)';
-          ctx.fillRect(sx + 4, room.y, 1.5, 86);
+          ctx.fillRect(sx + 4, room.y, 1.5, wallH);
           ctx.fillStyle = room.wallStripe;
         }
-        drawPixelRect(room.x, room.y + 82, room.w, 6, '#334155');
-        drawPixelRect(room.x, room.y + 82, room.w, 2, '#64748b');
-        drawPixelRect(room.x, room.y + 88, room.w, room.h - 88, room.floorColor);
+        drawPixelRect(room.x, room.y + 41, room.w, 6, '#334155');
+        drawPixelRect(room.x, room.y + 41, room.w, 2, '#64748b');
+        drawPixelRect(room.x, floorY, room.w, room.h - 47, room.floorColor);
         ctx.fillStyle = 'rgba(255,255,255,0.035)';
-        ctx.fillRect(room.x, room.y + 88, room.w, 10);
+        ctx.fillRect(room.x, floorY, room.w, 8);
         ctx.fillStyle = 'rgba(0,0,0,0.08)';
         ctx.fillRect(room.x, room.y + room.h - 13, room.w, 13);
         ctx.strokeStyle = room.plankColor;
         ctx.lineWidth = 1.5;
-        for (let py = room.y + 104; py < room.y + room.h; py += 16) {
+        for (let py = room.y + 63; py < room.y + room.h; py += 16) {
           ctx.beginPath();
           ctx.moveTo(room.x, py);
           ctx.lineTo(room.x + room.w, py);
@@ -6276,8 +7013,7 @@
       drawPixelRect(64, 192, 16, 14, '#93c5fd');
       drawPixelRect(92, 168, 16, 14, '#fda4af');
       drawPixelRect(26, 205, 34, 42, '#c2854c', '#451a03', 2);
-      drawWorkstation(142, 220, true, false, false, 'ui');
-      drawPottedPlant(218, 232, false);
+      drawPottedPlant(48, 300, false);
 
       drawPixelRect(256, 178, 52, 28, '#f8fafc', '#334155', 1.5);
       ctx.strokeStyle = '#2563eb';
@@ -6289,7 +7025,6 @@
       ctx.lineTo(300, 186);
       ctx.stroke();
       drawPixelRect(254, 205, 34, 42, '#c2854c', '#451a03', 2);
-      drawWorkstation(368, 220, true, false, false, 'ui');
       drawPixelRect(436, 212, 12, 14, '#334155', '#0f172a', 1.5);
 
       // ANALYTICS & DOCS props
@@ -6301,10 +7036,7 @@
       ctx.fillRect(201, 364, 25, 2);
       ctx.fillRect(201, 370, 29, 2);
       drawPixelRect(26, 396, 34, 42, '#c2854c', '#451a03', 2);
-      drawWorkstation(142, 412, true, false, false, 'chart');
-      drawPottedPlant(274, 405, false);
-      drawPixelRect(254, 396, 34, 42, '#c2854c', '#451a03', 2);
-      drawWorkstation(368, 412, true, true, false, 'code');
+      drawPottedPlant(274, 388, false);
 
       // RECREATION ROOM props
       drawWallPoster(72, 538, 54, 32, '#fee2e2', '#dc2626', 'circle');
@@ -6318,12 +7050,12 @@
       drawPixelRect(84, 558, 36, 44, '#7c3aed', '#f8fafc', 2);
       drawPixelRect(130, 558, 36, 44, '#f59e0b', '#f8fafc', 2);
 
-      drawPixelRect(185, 560, 38, 66, '#334155', '#0f172a', 2);
-      drawPixelRect(191, 566, 28, 36, '#0f172a');
+      drawPixelRect(204, 548, 38, 66, '#334155', '#0f172a', 2);
+      drawPixelRect(210, 554, 28, 36, '#0f172a');
       for (let row = 0; row < 3; row++) {
         for (let col = 0; col < 3; col++) {
           ctx.fillStyle = ['#ef4444', '#fbbf24', '#38bdf8', '#22c55e'][(row + col) % 4];
-          ctx.fillRect(194 + col * 8, 570 + row * 10, 5, 7);
+          ctx.fillRect(213 + col * 8, 558 + row * 10, 5, 7);
         }
       }
 
@@ -6342,14 +7074,22 @@
       ctx.moveTo(120, 646);
       ctx.lineTo(120, 688);
       ctx.stroke();
-      const ballX = 95 + Math.abs(Math.sin(simTime * 4)) * 50;
-      const ballY = 665 + Math.cos(simTime * 8) * 6;
+      const activePingPongPlayers = pingPongPlayers();
+      const rallyActive = activePingPongPlayers.length === 2;
+      const ballX = rallyActive ? 95 + Math.abs(Math.sin(simTime * 4)) * 50 : 120;
+      const ballY = rallyActive ? 665 + Math.cos(simTime * 8) * 6 : 666;
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
       ctx.arc(ballX, ballY, 3, 0, Math.PI * 2);
       ctx.fill();
+      if (rallyActive) {
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(91, 637, 7, 4);
+        ctx.fillStyle = '#2563eb';
+        ctx.fillRect(143, 637, 7, 4);
+      }
 
-      drawPixelRect(246, 636, 32, 58, '#e2e8f0', '#334155', 2);
+      drawPixelRect(246, 652, 32, 42, '#e2e8f0', '#334155', 2);
       drawPixelRect(294, 654, 66, 28, '#c2854c', '#451a03', 2);
       ctx.fillStyle = '#ef4444';
       ctx.beginPath();
@@ -6362,11 +7102,9 @@
       // DEVELOPMENT & QA props
       drawWallPoster(644, 156, 52, 30, '#dcfce7', '#16a34a', 'chart');
       drawWallPoster(990, 156, 52, 30, '#fef3c7', '#d97706', 'pixels');
-      drawPottedPlant(636, 232, true);
-      drawWorkstation(714, 220, true, false, false, 'code');
-      drawPottedPlant(792, 232, false);
-      drawWorkstation(934, 220, true, false, false, 'code');
-      drawPottedPlant(1038, 232, true);
+      drawPottedPlant(626, 232, true);
+      drawPottedPlant(816, 294, false);
+      drawPottedPlant(1042, 296, true);
 
       // MEETING ROOM props
       drawChristmasTree(630, 412, 0.62);
@@ -6390,32 +7128,29 @@
       drawPixelRect(806, 396, 22, 28, '#e2e8f0', '#334155', 1.5);
       drawPixelRect(808, 380, 18, 16, '#38bdf8', '#0284c7', 1.5);
 
-      [666, 718, 770].forEach(cx => {
-        drawChairBack(cx, 412, '#334155');
-        drawChairBack(cx, 466, '#334155');
-      });
+      [666, 718, 770].forEach(cx => drawChairBack(cx, 412, '#334155'));
       drawPixelRect(658, 420, 122, 46, '#c2854c', '#451a03', 2);
       drawPixelRect(708, 428, 22, 14, '#f8fafc', '#334155', 1.5);
+      [666, 718, 770].forEach(cx => drawChairBack(cx, 466, '#334155'));
 
       // VIDEO & CREATIVE props
-      drawWorkstation(954, 412, true, false, true, 'video');
 
       // MANAGEMENT props
       drawWallPoster(642, 538, 54, 32, '#fef3c7', '#b45309', 'chart');
       drawPottedPlant(798, 620, true);
-      drawWorkstation(720, 650, false, true, false, 'chart', true);
 
       // SECURITY props
       drawWallPoster(858, 538, 48, 30, '#e2e8f0', '#dc2626', 'circle');
       drawPixelRect(924, 546, 74, 44, '#94a3b8', '#475569', 2);
       drawPixelRect(932, 552, 58, 32, '#cbd5e1');
-      drawWorkstation(922, 650, false, false, false, 'code', true);
       drawPixelRect(1036, 604, 20, 46, '#1e293b', '#0f172a', 2);
       for (let rackRow = 0; rackRow < 5; rackRow++) {
         drawPixelRect(1039, 608 + rackRow * 8, 14, 4, '#334155');
         ctx.fillStyle = (Math.floor(simTime * 5 + rackRow) % 3 === 0) ? '#22c55e' : '#38bdf8';
         ctx.fillRect(1050, 609 + rackRow * 8, 2, 2);
       }
+
+      WORKSTATION_PODS.forEach(drawWorkstationPod);
 
       // Empty chairs at unoccupied desks
       drawEmptyChairs();
@@ -6499,8 +7234,8 @@
         ctx.stroke();
       }
 
-      if (seatedAtDesk && w.facing === 'up') {
-        drawChairBack(x, groundY + 6, w.chairColor);
+      if (seatedAtDesk) {
+        drawChairBack(x, groundY + (w.facing === 'up' ? 6 : -2), w.chairColor);
       }
 
       if (!seatedAtDesk) {
@@ -6629,48 +7364,116 @@
         ctx.fillRect(x - barW / 2 + 1, tagY + 7, Math.round((barW - 2) * pct), 2);
       }
 
-      if (w.bubble && w.bubbleTimer > 0) {
-        ctx.font = '600 15px Inter, sans-serif';
-        const maxTextW = 250;
-        const bubbleLines = wrapCanvasText(w.bubble, maxTextW);
-        const widestLine = Math.max(...bubbleLines.map(line => ctx.measureText(line).width));
-        const bw = Math.min(maxTextW + 24, Math.ceil(widestLine) + 24);
-        const lineH = 18;
-        const bh = bubbleLines.length * lineH + 12;
-        const bx = Math.max(8, Math.min(W - bw - 8, x - bw / 2));
-        const by = Math.max(6, tagY - 43 - bh - (moodEmoji ? 44 : 0));
-        drawPixelRect(bx, by, bw, bh, '#ffffff', '#0f172a', 2);
-        ctx.fillStyle = '#0f172a';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        bubbleLines.forEach((line, index) => {
-          ctx.fillText(line, bx + bw / 2, by + 8 + lineH * index + lineH / 2);
-        });
-      }
     }
 
-    // Envelope visual during handoff conversations
+    function drawWorkerBubbles() {
+      const items = [];
+      WORKERS.forEach(w => {
+        if (!w.bubble || w.bubbleTimer <= 0) return;
+        const x = Math.round(w.x);
+        const y = Math.round(w.y);
+        const moodEmoji = workerMoodEmoji(w);
+        ctx.font = '600 15px Inter, sans-serif';
+        const bubbleLines = wrapCanvasText(w.bubble, 250);
+        const widestLine = Math.max(...bubbleLines.map(line => ctx.measureText(line).width));
+        const bw = Math.min(274, Math.ceil(widestLine) + 24);
+        const lineH = 18;
+        const bh = bubbleLines.length * lineH + 12;
+        const tagY = y - 40;
+        items.push({
+          worker: w,
+          lines: bubbleLines,
+          bw,
+          bh,
+          lineH,
+          desiredX: Math.max(8, Math.min(W - bw - 8, x - bw / 2)),
+          desiredY: Math.max(6, tagY - 43 - bh - (moodEmoji ? 44 : 0))
+        });
+      });
+      items.sort((a, b) => a.desiredY - b.desiredY || a.desiredX - b.desiredX);
+      const placed = [];
+      const overlaps = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+      items.forEach(item => {
+        let bx = item.desiredX;
+        let by = item.desiredY;
+        for (let attempt = 0; attempt < 28; attempt++) {
+          const hit = placed.find(p => overlaps({ x: bx, y: by, w: item.bw, h: item.bh }, p));
+          if (!hit) break;
+          const aboveY = hit.y - item.bh - 5;
+          if (aboveY >= 6 && by > 6) {
+            by = aboveY;
+            continue;
+          }
+          const direction = attempt % 2 === 0 ? 1 : -1;
+          bx = Math.max(8, Math.min(W - item.bw - 8, bx + direction * (Math.max(item.bw, hit.w) + 10)));
+          by = item.desiredY;
+        }
+        const box = { x: bx, y: by, w: item.bw, h: item.bh };
+        placed.push(box);
+        drawPixelRect(bx, by, item.bw, item.bh, '#ffffff', '#0f172a', 2);
+        ctx.fillStyle = '#0f172a';
+        ctx.font = '600 15px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        item.lines.forEach((line, index) => {
+          ctx.fillText(line, bx + item.bw / 2, by + 8 + item.lineH * index + item.lineH / 2);
+        });
+      });
+    }
+
+    // Envelope visual during handoff conversations and packet flight on delivery
     function drawHandoffs() {
       handoffs.forEach(h => {
-        if (h.phase !== 'talk') return;
+        if (h.phase !== 'talk' && h.phase !== 'pass') return;
         const sender = getWorker(h.from);
         const target = getWorker(h.to);
         if (!sender || !target) return;
         const meta = PACKET_STYLE[h.spec.type] || PACKET_STYLE.specs;
-        // Envelope floats from sender toward recipient as the talk progresses
-        const t = 1 - Math.max(0, h.timer / 2.4);
-        const ex = sender.x + (target.x - sender.x) * (0.3 + t * 0.4);
-        const ey = sender.y + (target.y - sender.y) * (0.3 + t * 0.4) - 14 - Math.sin(t * Math.PI) * 6;
+        if (h.phase === 'talk') {
+          // Envelope floats from sender toward recipient as the talk progresses
+          const t = 1 - Math.max(0, h.timer / 2.4);
+          const ex = sender.x + (target.x - sender.x) * (0.3 + t * 0.4);
+          const ey = sender.y + (target.y - sender.y) * (0.3 + t * 0.4) - 14 - Math.sin(t * Math.PI) * 6;
+          ctx.save();
+          ctx.shadowColor = meta.color;
+          ctx.shadowBlur = 10;
+          drawPixelRect(ex - 10, ey - 8, 20, 16, meta.color, '#0f172a', 2);
+          ctx.restore();
+          ctx.fillStyle = '#0f172a';
+          ctx.font = 'bold 12px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('✉', ex, ey + 0.5);
+          return;
+        }
+
+        const duration = 0.85;
+        const t = 1 - Math.max(0, h.timer / duration);
+        const from = h.passFrom || { x: sender.x, y: sender.y };
+        const to = h.passTo || { x: target.x, y: target.y };
+        const pointAt = tt => ({
+          x: from.x + (to.x - from.x) * tt,
+          y: from.y + (to.y - from.y) * tt - Math.sin(tt * Math.PI) * 24
+        });
+        for (let trail = 1; trail <= 3; trail++) {
+          const p = pointAt(Math.max(0, t - trail * 0.075));
+          ctx.save();
+          ctx.globalAlpha = 0.20 / trail;
+          ctx.fillStyle = meta.color;
+          ctx.fillRect(p.x - 4, p.y - 4, 8, 8);
+          ctx.restore();
+        }
+        const p = pointAt(t);
         ctx.save();
         ctx.shadowColor = meta.color;
-        ctx.shadowBlur = 10;
-        drawPixelRect(ex - 10, ey - 8, 20, 16, meta.color, '#0f172a', 2);
+        ctx.shadowBlur = 14;
+        drawPixelRect(p.x - 12, p.y - 10, 24, 20, meta.color, '#0f172a', 2);
         ctx.restore();
         ctx.fillStyle = '#0f172a';
-        ctx.font = 'bold 12px Inter, sans-serif';
+        ctx.font = 'bold 14px Inter, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('✉', ex, ey + 0.5);
+        ctx.fillText(meta.icon, p.x, p.y + 1);
       });
     }
 
@@ -6758,8 +7561,10 @@
       const sortedWorkers = [...WORKERS].sort((a, b) => a.y - b.y);
       sortedWorkers.forEach(w => drawWorker(w));
       drawFurnitureOcclusion();
+      drawWorkstationMonitors();
 
       drawHandoffs();
+      drawWorkerBubbles();
       drawParticles();
       drawCollidersDebug();
       updateWorkerPopup();
@@ -7028,7 +7833,7 @@
       { keys: ['arcade'], x: 43, y: 640, label: 'the arcade cabinet' },
       { keys: ['ping pong', 'pingpong', 'ping-pong', 'table tennis'], x: 120, y: 640, label: 'the ping-pong table' },
       { keys: ['couch', 'sofa'], x: 306, y: 632, label: 'the couch' },
-      { keys: ['vending'], x: 212, y: 640, label: 'the vending machine' },
+      { keys: ['vending'], x: 223, y: 632, label: 'the vending machine' },
       { keys: ['beanbag', 'bean bag'], x: 412, y: 664, label: 'the beanbag' },
       { keys: ['window'], x: 350, y: 286, label: 'the window' },
       { keys: ['design room'], x: 240, y: 270, label: 'the Design room' },
@@ -7160,9 +7965,49 @@
         : 'Project lock — when on, everything you type is treated as an edit to the current project; new projects are blocked until you unlock';
     }
 
+    function workspaceLocationAnswer() {
+      const generatedPath = outputState.workspaceBasePath || (currentServerProjectId ? 'builds/' + currentServerProjectId : '');
+      if (outputState.external && outputState.externalPath) {
+        return 'Your open workspace folder is: ' + outputState.externalPath + '. You can edit it in the Files tab here or directly in your own editor.';
+      }
+      if (currentServerProjectId) {
+        if (outputState.project && outputState.project.workspacePath) {
+          return 'Your generated project is using the real folder you selected: ' + generatedPath + '. Open the Files tab to edit it here, or edit it directly in VS Code.';
+        }
+        return 'Your generated project folder is: ' + generatedPath + ' inside the Dev Office workspace. Open the Files tab to edit it, or use Download ZIP/HTML to export it.';
+      }
+      return 'No project folder is currently open. Start a project or use Project → Open Folder first.';
+    }
+
+    function isWorkspaceLocationQuestion(text) {
+      const normalized = String(text || '').toLowerCase().trim().replace(/[?!.]+$/g, '');
+      const asksWhere = /^(where|wheres|where's|where is|where are)\b/.test(normalized) && /folder|directory|workspace|files|project|path/.test(normalized) && /my|the|current|project|workspace|files/.test(normalized);
+      const asksWhich = /^(what|which)\b/.test(normalized) && /folder|directory|workspace|path/.test(normalized) && /project|open|using|working|folder|workspace|files/.test(normalized);
+      const asksPath = /^(show|tell me|give me)\b/.test(normalized) && /folder path|project path|workspace path|project folder|workspace folder/.test(normalized);
+      return asksWhere || asksWhich || asksPath || normalized === 'project path' || normalized === 'workspace path';
+    }
+
+    function handleWorkspaceLocationQuestion(raw) {
+      if (!isWorkspaceLocationQuestion(raw)) return false;
+      const answer = workspaceLocationAnswer();
+      terminalLog('SYSTEM', answer, 'ok');
+      logActivity('YOU', 'DIRECTOR', '📁 ' + raw, 'sky');
+      const boss = getWorker('boss');
+      if (boss) botChatReply(boss, answer);
+      setOutputTab('terminal');
+      return true;
+    }
+
+    let pendingProjectWorkspacePath = '';
+
     function runCommand(raw) {
       const text = raw.toLowerCase().trim();
       if (!text) return;
+
+      if (handleWorkspaceLocationQuestion(raw)) return;
+
+      const requestedWorkspacePath = pendingProjectWorkspacePath;
+      pendingProjectWorkspacePath = '';
 
       if (/^new\s*:/.test(text)) {
         if (projectLockEnabled && currentServerProjectId) {
@@ -7171,7 +8016,7 @@
           return;
         }
         const fresh = raw.replace(/^new\s*:\s*/i, '').trim();
-        if (fresh) beginAutoProjectBuild(fresh);
+        if (fresh) beginAutoProjectBuild(fresh, requestedWorkspacePath ? { workspacePath: requestedWorkspacePath } : {});
         return;
       }
 
@@ -7360,10 +8205,69 @@
     const btnStartProject = document.getElementById('btnStartProject');
     const btnCloseStartProject = document.getElementById('btnCloseStartProject');
     const btnCancelStartProject = document.getElementById('btnCancelStartProject');
+    const btnBrowseProjectFolder = document.getElementById('btnBrowseProjectFolder');
+    const btnOpenProjectFolder = document.getElementById('btnOpenProjectFolder');
+    const projectWorkspaceHint = document.getElementById('projectWorkspaceHint');
 
     function projectBriefValue(id) {
       const el = document.getElementById(id);
       return el ? String(el.value || '').trim() : '';
+    }
+
+    function setProjectWorkspaceHint(message, tone) {
+      if (!projectWorkspaceHint) return;
+      projectWorkspaceHint.textContent = message;
+      projectWorkspaceHint.className = 'text-[10px] ' + (tone === 'error' ? 'text-rose-300' : tone === 'ok' ? 'text-emerald-300' : 'text-slate-500');
+    }
+
+    async function browseProjectFolder() {
+      const input = document.getElementById('projectWorkspacePath');
+      if (!input || !btnBrowseProjectFolder) return;
+      btnBrowseProjectFolder.disabled = true;
+      btnBrowseProjectFolder.textContent = 'Choosing…';
+      setProjectWorkspaceHint('Opening the Windows folder picker…', 'info');
+      try {
+        const response = await fetch('/api/pick-folder', {
+          method: 'POST',
+          headers: { 'x-autobots-client': 'office-terminal' }
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status));
+        if (data.path) {
+          input.value = data.path;
+          setProjectWorkspaceHint('Selected: ' + data.path + ' — it must be empty before generation starts.', 'ok');
+        } else {
+          setProjectWorkspaceHint('Folder selection canceled. You can still paste a path manually.', 'info');
+        }
+      } catch (err) {
+        setProjectWorkspaceHint('Folder picker unavailable: ' + err.message + '. Paste the folder path manually.', 'error');
+      } finally {
+        btnBrowseProjectFolder.disabled = false;
+        btnBrowseProjectFolder.textContent = 'Browse…';
+      }
+    }
+
+    async function openProjectFolderInExplorer() {
+      const folderPath = projectBriefValue('projectWorkspacePath');
+      if (!folderPath) {
+        setProjectWorkspaceHint('Type or choose a folder first, then Open will show it in File Explorer.', 'error');
+        return;
+      }
+      if (btnOpenProjectFolder) btnOpenProjectFolder.disabled = true;
+      try {
+        const response = await fetch('/api/reveal-folder', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-autobots-client': 'office-terminal' },
+          body: JSON.stringify({ path: folderPath })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status));
+        setProjectWorkspaceHint('Opened in File Explorer: ' + (data.path || folderPath), 'ok');
+      } catch (err) {
+        setProjectWorkspaceHint('Could not open File Explorer: ' + err.message, 'error');
+      } finally {
+        if (btnOpenProjectFolder) btnOpenProjectFolder.disabled = false;
+      }
     }
 
     function openStartProjectModal() {
@@ -7415,13 +8319,17 @@
       const prompt = composeProjectBriefPrompt();
       const projectName = projectBriefValue('projectBriefName');
       const projectType = projectBriefValue('projectTypeInput') || 'web app';
+      const workspacePath = projectBriefValue('projectWorkspacePath');
       closeStartProjectModal();
-      addChatMessage('YOU', 'New project brief: ' + projectName + ' (' + projectType + ')');
+      addChatMessage('YOU', 'New project brief: ' + projectName + ' (' + projectType + ')' + (workspacePath ? ' — folder: ' + workspacePath : ''));
+      pendingProjectWorkspacePath = workspacePath;
       runCommand('new: ' + prompt);
       if (startProjectForm) startProjectForm.reset();
     }
 
     if (btnStartProject) btnStartProject.addEventListener('click', openStartProjectModal);
+    if (btnBrowseProjectFolder) btnBrowseProjectFolder.addEventListener('click', browseProjectFolder);
+    if (btnOpenProjectFolder) btnOpenProjectFolder.addEventListener('click', openProjectFolderInExplorer);
     if (btnCloseStartProject) btnCloseStartProject.addEventListener('click', closeStartProjectModal);
     if (btnCancelStartProject) btnCancelStartProject.addEventListener('click', closeStartProjectModal);
     if (startProjectForm) startProjectForm.addEventListener('submit', submitProjectBrief);
@@ -7485,7 +8393,11 @@
             ? (serverInfo.provider === 'devin' ? 'SWE-2.1 sub-bots connected — waiting for your prompt' : 'Real agent backend connected — waiting for your prompt')
             : 'Backend fallback mode — waiting for your prompt';
           const restored = await restoreLatestServerProject();
-          if (!restored) terminalLog('SYSTEM', 'No saved server project found. The office is idle and waiting for your prompt.', 'info');
+          if (!restored) {
+            terminalLog('SYSTEM', serverProjectRestoreSuppressed()
+              ? 'Workspace reset is active. Previous projects will stay hidden until you start or open a project.'
+              : 'No project is attached to this workspace. The office is idle and waiting for your prompt.', 'info');
+          }
         } else {
           stageLabelEl.textContent = 'Offline local mode — start server.js for persistent SWE-2.1 builds';
           terminalLog('SYSTEM', 'No Autobots server detected. The office is idle; no automatic demo build was started.', 'warn');
