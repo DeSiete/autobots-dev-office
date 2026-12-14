@@ -1404,6 +1404,124 @@
         bubbleTimer: 0,
         waypoints: [],
         walkSpeed: 126
+       },
+      {
+        id: 'styler',
+        name: 'STYLER',
+        role: 'CSS Specialist Sub-Bot • Forge Team',
+        dept: 'Engineering & QA Bay • Top-Right',
+        avatar: '🖌️',
+        room: 'devqa',
+        homeX: 785, homeY: 260,
+        x: 785, y: 260,
+        facing: 'up',
+        seated: true,
+        chairColor: '#7c3aed',
+        shirtColor: '#a78bfa',
+        hairColor: '#f472b6',
+        skinColor: '#fed7aa',
+        status: 'AT DESK',
+        task: 'Writing visual systems in CSS — parallel with Circuit on Forge Team builds.',
+        collab: 'Forge, Circuit, Pixel, Prism',
+        bubble: '',
+        bubbleTimer: 0,
+        waypoints: [],
+        walkSpeed: 142
+      },
+      {
+        id: 'circuit',
+        name: 'CIRCUIT',
+        role: 'JavaScript Specialist Sub-Bot • Forge Team',
+        dept: 'Engineering & QA Bay • Top-Right',
+        avatar: '⚙️',
+        room: 'devqa',
+        homeX: 855, homeY: 260,
+        x: 855, y: 260,
+        facing: 'up',
+        seated: true,
+        chairColor: '#0f766e',
+        shirtColor: '#14b8a6',
+        hairColor: '#0f172a',
+        skinColor: '#fed7aa',
+        headset: true,
+        status: 'AT DESK',
+        task: 'Wiring interactions in JavaScript — parallel with Styler on Forge Team builds.',
+        collab: 'Forge, Styler, Sentry',
+        bubble: '',
+        bubbleTimer: 0,
+        waypoints: [],
+        walkSpeed: 142
+      },
+      {
+        id: 'prism',
+        name: 'PRISM',
+        role: 'Master Designer Sub-Bot • Hireable',
+        dept: 'Design & UI/UX • Top-Left',
+        avatar: '💎',
+        room: 'design',
+        homeX: 255, homeY: 260,
+        x: 255, y: 260,
+        facing: 'up',
+        seated: true,
+        chairColor: '#a21caf',
+        shirtColor: '#e879f9',
+        hairColor: '#f0abfc',
+        skinColor: '#fed7aa',
+        glasses: true,
+        status: 'AT DESK',
+        task: 'Elevating design systems and polishing finished artifacts — when hired.',
+        collab: 'Pixel, Forge, Director',
+        bubble: '',
+        bubbleTimer: 0,
+        waypoints: [],
+        walkSpeed: 126
+      },
+      {
+        id: 'reel',
+        name: 'REEL',
+        role: 'Motion Graphics Sub-Bot • Hireable',
+        dept: 'Release & Deployment Bay • Middle-Right',
+        avatar: '🎥',
+        room: 'video',
+        homeX: 890, homeY: 452,
+        x: 890, y: 452,
+        facing: 'up',
+        seated: true,
+        chairColor: '#be185d',
+        shirtColor: '#fb7185',
+        hairColor: '#7c2d12',
+        skinColor: '#fed7aa',
+        headset: true,
+        status: 'AT DESK',
+        task: 'Rendering looping hero videos with ffmpeg — parallel with the build, when hired.',
+        collab: 'Deploy, Forge, Pixel',
+        bubble: '',
+        bubbleTimer: 0,
+        waypoints: [],
+        walkSpeed: 134
+      },
+      {
+        id: 'gitbot',
+        name: 'GITBOT',
+        role: 'Version Control Sub-Bot',
+        dept: 'Security • Bottom-Right',
+        avatar: '🐙',
+        room: 'security',
+        homeX: 1010, homeY: 604,
+        x: 1010, y: 604,
+        facing: 'down',
+        seated: true,
+        chairColor: '#334155',
+        shirtColor: '#64748b',
+        hairColor: '#292524',
+        skinColor: '#fed7aa',
+        status: 'AT DESK',
+        task: 'Pushing project snapshots to private GitHub repositories.',
+        collab: 'Deploy, Shield, Director',
+        bubble: '',
+        bubbleTimer: 0,
+        waypoints: [],
+        walkSpeed: 126
        }
     ];
 
@@ -2563,7 +2681,7 @@
     }
 
     function deskFacing(w) {
-      return (w.id === 'boss' || w.id === 'sec_op') ? 'down' : 'up';
+      return (w.id === 'boss' || w.id === 'sec_op' || w.id === 'gitbot') ? 'down' : 'up';
     }
 
     // =========================================================================
@@ -3829,7 +3947,8 @@
     let serverBuildToken = 0;
     const SERVER_AGENT_MAP = {
       DIRECTOR: 'boss', ORACLE: 'analyst', PIXEL: 'designer', FLOW: 'uiux',
-      FORGE: 'dev', SENTRY: 'tester', SHIELD: 'sec_op', SCRIBE: 'docs', DEPLOY: 'video'
+      FORGE: 'dev', SENTRY: 'tester', SHIELD: 'sec_op', SCRIBE: 'docs', DEPLOY: 'video',
+      STYLER: 'styler', CIRCUIT: 'circuit', PRISM: 'prism', REEL: 'reel', GITBOT: 'gitbot'
     };
     const serverAgentLiveActivity = {};
 
