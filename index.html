@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Autobots Dev Office — Bot Developer Terminal</title>
+  <title>Dev Office — Bot Developer Terminal</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -282,13 +282,6 @@
     }
     .output-action-group button {
       min-width: 58px;
-    }
-    .output-action-divider {
-      width: 1px;
-      height: 25px;
-      margin: 0 3px;
-      background: linear-gradient(180deg, transparent, rgba(226,232,240,.32), transparent);
-      box-shadow: 0 0 8px rgba(148,163,184,.14);
     }
     #btnDownloadApp {
       min-width: 108px !important;
@@ -627,7 +620,7 @@
     <div class="w-full mx-auto flex flex-wrap items-center justify-between gap-3">
       <!-- Title -->
       <div class="flex items-center gap-3">
-        <h1 class="pixel-font text-xs sm:text-sm text-amber-300 tracking-wide">AUTOBOTS DEV OFFICE</h1>
+        <h1 class="pixel-font text-xs sm:text-sm text-amber-300 tracking-wide">DEV OFFICE</h1>
         <span id="sprintBadge" class="hidden px-2 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
           Build #1 • Active
         </span>
@@ -1420,7 +1413,6 @@
       w.idleTimer = 2 + Math.random() * 6;
       w.recSpot = null;
       w.activityText = 'Settling in at the desk';
-      w.bumpCooldown = 0;
       w.px = w.x; w.py = w.y;    // previous position (velocity estimate)
       w.vx = 0; w.vy = 0;
       w.chatPartner = null;
@@ -1627,10 +1619,8 @@
     }
 
     // =========================================================================
-    // REAL WORKER-vs-WORKER COLLISION PHYSICS
-    // positional separation + impact particles + reaction bubbles
+    // OFFICE CHATTER
     // =========================================================================
-    const BUMP_LINES = ['Oops! 😅', 'Excuse me!', 'Hey! Watch it 😄', 'Sorry! ☕', 'My bad!', '👋'];
     const CHAT_LINES = [
       "The coffee machine has better uptime than production.",
       "Our backlog is not long; it is horizontally scalable.",
@@ -1958,72 +1948,6 @@
       "Why did the media bot carry a fan into review? The takes were getting hot."
     ];
 
-    function isWorkerImmovable(w) {
-      // Seated-at-desk workers and workers locked in a handoff conversation don't get pushed
-      if (w.state === 'chat') return true;
-      if (w.state === 'desk' && w.waypoints.length === 0) return true;
-      return false;
-    }
-
-    function resolveWorkerCollisions(dt) {
-      for (let i = 0; i < WORKERS.length; i++) {
-        for (let j = i + 1; j < WORKERS.length; j++) {
-          const a = WORKERS[i];
-          const b = WORKERS[j];
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const dist = Math.hypot(dx, dy);
-          const minDist = 22;
-
-          if (dist > 0.001 && dist < minDist) {
-            const nx = dx / dist;
-            const ny = dy / dist;
-            const overlap = minDist - dist;
-
-            const aFixed = isWorkerImmovable(a);
-            const bFixed = isWorkerImmovable(b);
-
-            // Positional separation — immovable workers don't budge
-            let pushA = 0.5, pushB = 0.5;
-            if (aFixed && !bFixed) { pushA = 0; pushB = 1; }
-            else if (!aFixed && bFixed) { pushA = 1; pushB = 0; }
-            else if (aFixed && bFixed) { pushA = 0; pushB = 0; }
-
-            const nxa = a.x - nx * overlap * pushA;
-            const nya = a.y - ny * overlap * pushA;
-            const nxb = b.x + nx * overlap * pushB;
-            const nyb = b.y + ny * overlap * pushB;
-            if (pushA > 0 && isPointWalkable(nxa, nya, WORKER_RADIUS)) { a.x = nxa; a.y = nya; }
-            if (pushB > 0 && isPointWalkable(nxb, nyb, WORKER_RADIUS)) { b.x = nxb; b.y = nyb; }
-
-            // Impact effects — closing speed along the collision normal
-            const relVx = b.vx - a.vx;
-            const relVy = b.vy - a.vy;
-            const impact = Math.abs(relVx * nx + relVy * ny);
-
-            if (impact > 26 && a.bumpCooldown <= 0 && b.bumpCooldown <= 0) {
-              const mx = (a.x + b.x) / 2;
-              const my = (a.y + b.y) / 2 - 8;
-              spawnBumpParticles(mx, my);
-              a.bumpCooldown = 1.6;
-              b.bumpCooldown = 1.6;
-
-              // The one walking into the other apologizes
-              const aMoving = Math.hypot(a.vx, a.vy) > 20;
-              const bMoving = Math.hypot(b.vx, b.vy) > 20;
-              if (Math.random() < 0.65) {
-                const talker = aMoving && !bMoving ? a : (bMoving && !aMoving ? b : (Math.random() < 0.5 ? a : b));
-                if (!talker.bubble) {
-                  talker.bubble = BUMP_LINES[Math.floor(Math.random() * BUMP_LINES.length)];
-                  talker.bubbleTimer = 2.0;
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-
     const CHAT_REACTIONS = [
       '😂', 'Ha! Good one.', 'Too true.', 'That one hurt a little.', 'I felt that.',
       'Tell QA that one.', 'Adding that to the retro.', 'Classic.', 'You are not wrong.',
@@ -2088,24 +2012,8 @@
     }
 
     // =========================================================================
-    // PARTICLE SYSTEM (bumps, confetti, handoff sparkle, coffee steam)
+    // PARTICLE SYSTEM (confetti, handoff sparkle, coffee steam)
     // =========================================================================
-    function spawnBumpParticles(x, y) {
-      for (let i = 0; i < 8; i++) {
-        const ang = (Math.PI * 2 * i) / 8 + Math.random() * 0.5;
-        particles.push({
-          x, y,
-          vx: Math.cos(ang) * (30 + Math.random() * 40),
-          vy: Math.sin(ang) * (30 + Math.random() * 40) - 20,
-          life: 0.45 + Math.random() * 0.2,
-          maxLife: 0.6,
-          size: 2 + Math.random() * 2,
-          color: Math.random() < 0.5 ? '#fde047' : '#f8fafc',
-          gravity: 120
-        });
-      }
-    }
-
     function spawnConfetti(x, y, count = 60) {
       const colors = ['#f43f5e', '#fbbf24', '#34d399', '#38bdf8', '#c084fc', '#f472b6'];
       for (let i = 0; i < count; i++) {
@@ -3084,6 +2992,9 @@
       ORACLE: { avatar: '📊', role: 'requirements · acceptance criteria' },
       FLOW: { avatar: '📐', role: 'ux architecture · user journeys' },
       PIXEL: { avatar: '🎨', role: 'visual design · tokens · palette' },
+      PRISM: { avatar: '💎', role: 'master designer · hire for polish' },
+      REEL: { avatar: '🎬', role: 'motion graphics · hero video' },
+      GITBOT: { avatar: '🐙', role: 'github push · versioning' },
       FORGE: { avatar: '⚡', role: 'implementation · artifact generation' },
       SENTRY: { avatar: '🧪', role: 'qa verification · regression checks' },
       SHIELD: { avatar: '🛡️', role: 'security review' },
@@ -3092,9 +3003,9 @@
     };
 
     const BOT_PRESETS = {
-      speed: { DIRECTOR: 'swe-2-1-low', ORACLE: 'swe-2-1-low', FLOW: 'swe-2-1-low', PIXEL: 'swe-2-1-low', FORGE: 'swe-2-1-medium', SENTRY: 'swe-2-1-low', SHIELD: 'swe-2-1-low', SCRIBE: 'swe-2-1-low', DEPLOY: 'swe-2-1-low' },
-      balanced: { DIRECTOR: 'swe-2-1-medium', ORACLE: 'swe-2-1-low', FLOW: 'swe-2-1-low', PIXEL: 'swe-2-1-low', FORGE: 'swe-2-1-medium', SENTRY: 'swe-2-1-medium', SHIELD: 'swe-2-1-low', SCRIBE: 'swe-2-1-low', DEPLOY: 'swe-2-1-low' },
-      quality: { DIRECTOR: 'swe-2-1-high', ORACLE: 'swe-2-1-low', FLOW: 'swe-2-1-medium', PIXEL: 'swe-2-1-medium', FORGE: 'swe-2-1-high', SENTRY: 'swe-2-1-medium', SHIELD: 'swe-2-1-low', SCRIBE: 'swe-2-1-low', DEPLOY: 'swe-2-1-low' },
+      speed: { DIRECTOR: 'swe-2-1-low', ORACLE: 'swe-2-1-low', FLOW: 'swe-2-1-low', PIXEL: 'swe-2-1-low', FORGE: 'swe-2-1-medium', REEL: 'swe-2-1-low', SENTRY: 'swe-2-1-low', SHIELD: 'swe-2-1-low', SCRIBE: 'swe-2-1-low', DEPLOY: 'swe-2-1-low', PRISM: 'swe-2-1-medium', GITBOT: 'swe-2-1-low' },
+      balanced: { DIRECTOR: 'swe-2-1-medium', ORACLE: 'swe-2-1-low', FLOW: 'swe-2-1-low', PIXEL: 'swe-2-1-low', FORGE: 'swe-2-1-medium', REEL: 'swe-2-1-medium', SENTRY: 'swe-2-1-medium', SHIELD: 'swe-2-1-low', SCRIBE: 'swe-2-1-low', DEPLOY: 'swe-2-1-low', PRISM: 'swe-2-1-high', GITBOT: 'swe-2-1-low' },
+      quality: { DIRECTOR: 'swe-2-1-high', ORACLE: 'swe-2-1-low', FLOW: 'swe-2-1-medium', PIXEL: 'swe-2-1-medium', FORGE: 'swe-2-1-high', REEL: 'swe-2-1-medium', SENTRY: 'swe-2-1-medium', SHIELD: 'swe-2-1-low', SCRIBE: 'swe-2-1-low', DEPLOY: 'swe-2-1-low', PRISM: 'swe-2-1-xhigh', GITBOT: 'swe-2-1-low' },
       max: { DIRECTOR: 'swe-2-1-max', ORACLE: 'swe-2-1-max', FLOW: 'swe-2-1-max', PIXEL: 'swe-2-1-max', FORGE: 'swe-2-1-max', SENTRY: 'swe-2-1-max', SHIELD: 'swe-2-1-max', SCRIBE: 'swe-2-1-max', DEPLOY: 'swe-2-1-max' }
     };
 
@@ -3109,6 +3020,7 @@
 
     let botsPanelConfig = null;
     let pendingBotModels = null;
+    let pendingBotEnabled = null;
     let botSettingsDirty = false;
     let botSettingsSaving = false;
 
@@ -3122,9 +3034,13 @@
     function updateBotSettingsControls() {
       const saveBtn = document.getElementById('btnSaveBotSettings');
       const dirtyBadge = document.getElementById('botSettingsDirty');
-      botSettingsDirty = !!(botsPanelConfig && pendingBotModels && botsPanelConfig.roster.some(bot =>
+      const modelDirty = !!(botsPanelConfig && pendingBotModels && botsPanelConfig.roster.some(bot =>
         pendingBotModels[bot] !== botsPanelConfig.botModels[bot]
       ));
+      const enabledDirty = !!(botsPanelConfig && pendingBotEnabled && botsPanelConfig.roster.some(bot =>
+        pendingBotEnabled[bot] !== ((botsPanelConfig.botEnabled || {})[bot] !== false)
+      ));
+      botSettingsDirty = modelDirty || enabledDirty;
       if (saveBtn) {
         const enabled = botSettingsDirty && !botSettingsSaving;
         saveBtn.disabled = !enabled;
@@ -3174,11 +3090,13 @@
         const response = await fetch('/api/config', {
           method: 'PUT',
           headers: { 'content-type': 'application/json', 'x-autobots-client': 'office-terminal' },
-          body: JSON.stringify({ botModels: requestedModels })
+          body: JSON.stringify({ botModels: requestedModels, botEnabled: { ...pendingBotEnabled } })
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status));
         botsPanelConfig.botModels = data.botModels || requestedModels;
+        if (!botsPanelConfig.botEnabled) botsPanelConfig.botEnabled = {};
+        Object.assign(botsPanelConfig.botEnabled, pendingBotEnabled);
         pendingBotModels = { ...botsPanelConfig.botModels };
         syncBotSelectsToPending();
         terminalLog('SYSTEM', 'Bot thinking-level settings approved and applied. They will be used for each bot\'s next task.', 'ok');
@@ -3218,6 +3136,8 @@
       const netToggle = document.getElementById('networkImagesToggle');
       if (netToggle) netToggle.checked = !!config.allowNetworkImages;
       pendingBotModels = { ...config.botModels };
+      pendingBotEnabled = {};
+      config.roster.forEach(bot => { pendingBotEnabled[bot] = !config.botEnabled || config.botEnabled[bot] !== false; });
       const perBot = stats && stats.perBot ? stats.perBot : {};
       roster.innerHTML = config.roster.map(bot => {
         const meta = BOT_PANEL_META[bot] || { avatar: '🤖', role: '' };
@@ -3226,11 +3146,16 @@
         const options = config.tiers.map(tier =>
           '<option value="' + tier + '"' + (tier === current ? ' selected' : '') + '>' + (TIER_LABELS[tier] || tier) + '</option>'
         ).join('');
-        return '<div class="rounded-lg border border-slate-700 bg-[#10141f] p-2">' +
+        const isCore = (config.coreBots || []).includes(bot);
+        const isOn = pendingBotEnabled[bot] !== false;
+        return '<div class="rounded-lg border bg-[#10141f] p-2 ' + (isOn ? 'border-slate-700' : 'border-slate-800 opacity-50') + '" data-bot-card="' + bot + '">' +
           '<div class="flex items-center gap-2 mb-1">' +
             '<span class="text-base">' + meta.avatar + '</span>' +
-            '<div class="min-w-0"><div class="text-[11px] font-bold text-slate-200">' + bot + '</div>' +
+            '<div class="min-w-0 flex-1"><div class="text-[11px] font-bold text-slate-200">' + bot + '</div>' +
             '<div class="text-[9px] text-slate-500 truncate">' + meta.role + '</div></div>' +
+            (isCore
+              ? '<span class="text-[8px] text-slate-500 border border-slate-700 rounded px-1 py-0.5" title="Core bot — the pipeline cannot run without it">always on</span>'
+              : '<label class="inline-flex items-center cursor-pointer" title="Activate or deactivate this bot"><input type="checkbox" data-bot-toggle="' + bot + '" class="bot-active-toggle accent-emerald-400"' + (isOn ? ' checked' : '') + '></label>') +
           '</div>' +
           '<select data-bot="' + bot + '" class="bot-model-select w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-[10px] text-slate-200 mb-1">' + options + '</select>' +
           '<div class="text-[9px] text-slate-500 flex justify-between"><span>tasks: ' + botStats.tasks + (botStats.failures ? ' · <span class="text-rose-400">failures: ' + botStats.failures + '</span>' : '') + '</span><span>avg: ' + formatDurationMs(botStats.avgMs) + '</span></div>' +
@@ -3240,6 +3165,18 @@
       roster.querySelectorAll('.bot-model-select').forEach(select => {
         select.addEventListener('change', () => {
           pendingBotModels[select.dataset.bot] = select.value;
+          updateBotSettingsControls();
+        });
+      });
+      roster.querySelectorAll('.bot-active-toggle').forEach(toggle => {
+        toggle.addEventListener('change', () => {
+          pendingBotEnabled[toggle.dataset.botToggle] = toggle.checked;
+          const card = roster.querySelector('[data-bot-card="' + toggle.dataset.botToggle + '"]');
+          if (card) {
+            card.classList.toggle('opacity-50', !toggle.checked);
+            card.classList.toggle('border-slate-800', !toggle.checked);
+            card.classList.toggle('border-slate-700', toggle.checked);
+          }
           updateBotSettingsControls();
         });
       });
@@ -4898,7 +4835,6 @@
 
     // Delivered work → what the recipient actually does at their desk
     function grantWork(recipient, key) {
-      const devin = key === 'build' || key === 'hotfix' || key === 'probeFix';
       const table = {
         designAssets: { label: 'Generating visual tokens, icons & interface assets', type: 'specs', dur: 5.5 },
         designSpecs:  { label: 'Building wireframes, user flows & component contracts', type: 'specs', dur: 5.5 },
@@ -5495,7 +5431,6 @@
           w.bubbleTimer -= scaledDt;
           if (w.bubbleTimer <= 0) w.bubble = '';
         }
-        if (w.bumpCooldown > 0) w.bumpCooldown -= scaledDt;
 
         const inHandoff = handoffs.some(h => h.from === w.id);
         const inChatAsTarget = handoffs.some(h => h.to === w.id);
@@ -5621,7 +5556,6 @@
         if (navTarget && w.waypoints.length > 0 && desiredStep > 0) {
           const distAfter = Math.hypot(navTarget.x - w.x, navTarget.y - w.y);
           const radialProgress = distBefore - distAfter;
-          const actualMotion = Math.hypot(w.x - startX, w.y - startY);
           if (radialProgress < desiredStep * 0.12) {
             w.stuckTimer = (w.stuckTimer || 0) + scaledDt;
             if (w.stuckTimer > 1.15) smartRepathWorker(w);
@@ -5631,7 +5565,7 @@
         }
       });
 
-      // ---- Velocity estimates for impact detection
+      // ---- Velocity estimates for social steering
       WORKERS.forEach(w => {
         w.vx = (w.x - w.px) / Math.max(scaledDt, 0.001);
         w.vy = (w.y - w.py) / Math.max(scaledDt, 0.001);

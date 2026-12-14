@@ -87,6 +87,31 @@ function sanitizeBotModels(input) {
   return models;
 }
 
+// Core bots are the spine of the pipeline — they can never be deactivated.
+const CORE_BOTS = ['DIRECTOR', 'FORGE', 'DEPLOY'];
+
+function defaultBotEnabled() {
+  const enabled = {};
+  for (const bot of BOT_ROSTER) enabled[bot] = true;
+  return enabled;
+}
+
+function sanitizeBotEnabled(input) {
+  const enabled = defaultBotEnabled();
+  if (input && typeof input === 'object') {
+    for (const bot of BOT_ROSTER) {
+      if (CORE_BOTS.includes(bot)) continue;
+      if (typeof input[bot] === 'boolean') enabled[bot] = input[bot];
+    }
+  }
+  return enabled;
+}
+
+function botActive(name) {
+  if (CORE_BOTS.includes(name)) return true;
+  return botEnabled[name] !== false;
+}
+
 let networkImagesAllowed = true;
 try {
   if (process.env.AUTOBOTS_NETWORK_IMAGES !== undefined) {
@@ -101,12 +126,14 @@ function loadBotModels() {
       if (parsed && typeof parsed.allowNetworkImages === 'boolean' && process.env.AUTOBOTS_NETWORK_IMAGES === undefined) {
         networkImagesAllowed = parsed.allowNetworkImages;
       }
+      if (parsed && parsed.botEnabled) botEnabled = sanitizeBotEnabled(parsed.botEnabled);
       return sanitizeBotModels(parsed.botModels);
     }
   } catch (_) {}
   return defaultBotModels();
 }
 
+let botEnabled = defaultBotEnabled();
 let botModels = loadBotModels();
 
 function imagePolicyActive() {
@@ -184,7 +211,7 @@ async function verifyExternalImages(html) {
 
 async function saveBotModels() {
   try {
-    await fs.writeFile(CONFIG_PATH, JSON.stringify({ botModels, allowNetworkImages: networkImagesAllowed }, null, 2), 'utf8');
+    await fs.writeFile(CONFIG_PATH, JSON.stringify({ botModels, botEnabled, allowNetworkImages: networkImagesAllowed }, null, 2), 'utf8');
   } catch (_) {}
 }
 
@@ -1172,6 +1199,11 @@ function markProjectDegraded(project, agent, action, err, opts = {}) {
 async function runPersona(project, agent, system, user, fallback, options = {}) {
   throwIfCancelled(project);
   const action = options.action || 'processing';
+  if (!botActive(agent)) {
+    addEvent(project, agent, 'Deactivated — skipping ' + action + ' (enable this bot in the Bots panel to use it).', 'info');
+    const skipValue = typeof fallback === 'function' ? fallback() : fallback;
+    return skipValue;
+  }
   const cfg = providerConfig();
   const modelUsed = cfg.provider === 'devin' ? resolveBotModel({ ...options, agent }, cfg) : cfg.model;
   const startedAt = Date.now();
@@ -1442,6 +1474,10 @@ function prismPolishSystem() {
 }
 
 async function runPrismPolish(project, html, contextNote) {
+  if (!botActive('PRISM')) {
+    addEvent(project, 'PRISM', 'Deactivated — master polish skipped even though PRISM was hired. Enable PRISM in the Bots panel.', 'warn');
+    return html;
+  }
   if (providerConfig().provider === 'mock') {
     addEvent(project, 'PRISM', 'PRISM polish skipped — mock provider cannot perform real design work.', 'warn');
     return html;
@@ -1497,6 +1533,10 @@ function reelAgentPrompt(designText, specText) {
 
 function launchReel(project, designText, specText) {
   if (!project.hireReel) return null;
+  if (!botActive('REEL')) {
+    addEvent(project, 'REEL', 'Deactivated — video rendering skipped even though REEL was hired. Enable REEL in the Bots panel.', 'warn');
+    return null;
+  }
   if (providerConfig().provider !== 'devin') {
     addEvent(project, 'REEL', 'REEL skipped — video generation requires the Devin CLI provider.', 'warn');
     return null;
@@ -2285,7 +2325,7 @@ async function handleApi(req, res, url) {
   }
 
   if (url.pathname === '/api/config' && req.method === 'GET') {
-    sendJson(res, 200, { ok: true, botModels, tiers: BOT_MODEL_TIERS, roster: BOT_ROSTER, defaults: defaultBotModels(), allowNetworkImages: networkImagesAllowed });
+    sendJson(res, 200, { ok: true, botModels, botEnabled, coreBots: CORE_BOTS, tiers: BOT_MODEL_TIERS, roster: BOT_ROSTER, defaults: defaultBotModels(), allowNetworkImages: networkImagesAllowed });
     return true;
   }
 
@@ -2297,6 +2337,7 @@ async function handleApi(req, res, url) {
       return true;
     }
     botModels = sanitizeBotModels({ ...botModels, ...(payload.botModels || {}) });
+    if (payload.botEnabled && typeof payload.botEnabled === 'object') botEnabled = sanitizeBotEnabled({ ...botEnabled, ...payload.botEnabled });
     if (typeof payload.allowNetworkImages === 'boolean') networkImagesAllowed = payload.allowNetworkImages;
     await saveBotModels();
     sendJson(res, 200, { ok: true, botModels });

@@ -13,5 +13,19 @@
     "DEPLOY": "swe-2-1-low",
     "GITBOT": "swe-2-1-low"
   },
+  "botEnabled": {
+    "DIRECTOR": true,
+    "ORACLE": false,
+    "FLOW": true,
+    "PIXEL": true,
+    "PRISM": true,
+    "FORGE": true,
+    "REEL": true,
+    "SENTRY": true,
+    "SHIELD": false,
+    "SCRIBE": false,
+    "DEPLOY": true,
+    "GITBOT": true
+  },
   "allowNetworkImages": true
 }
