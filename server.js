@@ -2234,6 +2234,12 @@ async function runRevision(project, feedback, target, options = {}) {
     await persistProject(project);
 
     project.status = 'complete';
+    if (options.healing && review && review.passed) {
+      const healed = resolveOpenIncidents(project, () => true, 'resolved by targeted healing revision ' + revisionNumber);
+      project.degraded = (Array.isArray(project.incidents) ? project.incidents : []).some(i => i.counts && !i.resolved);
+      upsertFile(project, 'QUALITY_REPORT.md', qualityReportMarkdown(project));
+      if (healed) addEvent(project, 'SENTRY', 'Healing revision applied — ' + healed + ' incident(s) marked resolved in QUALITY_REPORT.md.', 'ok');
+    }
     project.stage = 'complete';
     project.stageLabel = 'Revision ' + revisionNumber + ' applied — preview updated';
     project.activeAgent = null;
@@ -2449,6 +2455,56 @@ async function handleApi(req, res, url) {
     } catch (err) {
       sendJson(res, 500, { error: safeError(err) });
     }
+    return true;
+  }
+
+  const healMatch = url.pathname.match(/^\/api\/project\/([a-z0-9-]+)\/heal$/i);
+  if (healMatch && req.method === 'POST') {
+    if (!requireOfficeClient(req, res)) return true;
+    const project = projects.get(healMatch[1]);
+    if (!project) {
+      sendJson(res, 404, { error: 'project not found' });
+      return true;
+    }
+    if (project.status === 'running' || project.status === 'stopping') {
+      sendJson(res, 409, { error: 'project is busy — stop the active work first', status: project.status });
+      return true;
+    }
+    if (!project.files || !project.files['app/index.html']) {
+      sendJson(res, 409, { error: 'project has no application artifact to heal — use a full rebuild instead', rebuild: true });
+      return true;
+    }
+    const incidents = (Array.isArray(project.incidents) ? project.incidents : []).filter(i => i.counts && !i.resolved);
+    if (!incidents.length && Array.isArray(project.degradedReasons)) {
+      for (const r of project.degradedReasons.slice(0, 8)) incidents.push({ agent: r.agent || 'FORGE', action: r.action || 'legacy defect', reason: r.reason || 'unspecified degradation' });
+    }
+    const qaIssues = [];
+    try {
+      const testReport = project.files['TEST_REPORT.md'] || '';
+      if (/Status:\s*NEEDS FIX/i.test(testReport)) {
+        const issuesSection = testReport.split(/## Issues/i)[1] || '';
+        const lines = issuesSection.split(/\r?\n/).map(l => l.trim()).filter(l => l.startsWith('- ') && l !== '- None');
+        for (const l of lines.slice(0, 8)) qaIssues.push(l.slice(2));
+      }
+    } catch (_) {}
+    if (!incidents.length && !qaIssues.length && !project.degraded) {
+      sendJson(res, 409, { error: 'nothing to heal — this project has no open quality incidents. Use a normal revision for changes, or Retry with full rebuild for a fresh start.', clean: true });
+      return true;
+    }
+    const briefing = [
+      'TARGETED HEALING — repair only the known defects listed below. Do not redesign, do not restructure, do not change anything that is not broken.',
+      '',
+      incidents.length ? 'OPEN QUALITY INCIDENTS FROM THE BUILD:' : '',
+      ...incidents.slice(0, 8).map(i => '- [' + i.agent + ' / ' + i.action + '] ' + i.reason),
+      '',
+      qaIssues.length ? 'UNRESOLVED QA FINDINGS:' : '',
+      ...qaIssues.map(x => '- ' + x),
+      '',
+      'Fix every listed defect precisely. Preserve all working functionality, layout, copy, and design.'
+    ].filter(x => x !== null).join('\n');
+    addEvent(project, 'SYSTEM', 'Smart heal requested — skipping the full pipeline. ' + (incidents.length + qaIssues.length) + ' known defect(s) go straight to the specialists.', 'ok');
+    setImmediate(() => runRevision(project, briefing, null, { healing: true }));
+    sendJson(res, 202, { id: project.id, status: 'running', healing: true, defects: incidents.length + qaIssues.length });
     return true;
   }
 

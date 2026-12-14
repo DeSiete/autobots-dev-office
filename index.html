@@ -799,7 +799,7 @@
             <div class="output-actions">
               <div class="output-action-group" aria-label="Build controls">
                 <button id="btnStopBuild" title="Stop the current build" class="px-2.5 py-1 rounded-md bg-rose-800/80 hover:bg-rose-700 text-rose-100 font-semibold border border-rose-500/40 opacity-40 cursor-not-allowed" disabled>Stop</button>
-                <button id="btnRetryBuild" title="Run this project prompt again" class="px-2.5 py-1 rounded-md bg-amber-800/80 hover:bg-amber-700 text-amber-100 font-semibold border border-amber-500/40 opacity-40 cursor-not-allowed" disabled>Retry</button>
+                <button id="btnRetryBuild" title="Repair the damage in this project — skips the full pipeline and sends known defects straight to the specialists. Full rebuild only if there is nothing to heal." class="px-2.5 py-1 rounded-md bg-amber-800/80 hover:bg-amber-700 text-amber-100 font-semibold border border-amber-500/40 opacity-40 cursor-not-allowed" disabled>Retry</button>
               </div>
               <div class="output-action-group" aria-label="Export app">
                 <button id="btnDownloadApp" title="Download a standalone HTML app" class="px-2.5 py-1 rounded-md bg-emerald-800/90 hover:bg-emerald-700 text-emerald-100 font-semibold border border-emerald-500/40">Download HTML</button>
@@ -4624,7 +4624,34 @@
         setOutputTab('terminal');
         return;
       }
-      terminalLog('SYSTEM', 'Retrying build with the original prompt.', 'warn');
+      if (currentServerProjectId) {
+        try {
+          const healResp = await fetch('/api/project/' + encodeURIComponent(currentServerProjectId) + '/heal', {
+            method: 'POST',
+            headers: { 'x-autobots-client': 'office-terminal' }
+          });
+          const healData = await healResp.json().catch(() => ({}));
+          if (healResp.ok) {
+            const token = ++serverBuildToken;
+            terminalLog('SYSTEM', 'Smart heal accepted — repairing ' + (healData.defects || 0) + ' known defect(s) directly. Skipping the full pipeline.', 'ok');
+            activeServerProjectId = currentServerProjectId;
+            updateBuildControls();
+            pollServerProject(currentServerProjectId, token);
+            setOutputTab('terminal');
+            return;
+          }
+          if (healData.clean) {
+            terminalLog('SYSTEM', healData.error, 'ok');
+            setOutputTab('terminal');
+            return;
+          }
+          terminalLog('SYSTEM', 'Smart heal not applicable (' + (healData.error || ('HTTP ' + healResp.status)) + ') — running a full rebuild instead.', 'warn');
+        } catch (err) {
+          terminalLog('SYSTEM', 'Smart heal unavailable (' + err.message + ') — running a full rebuild instead.', 'warn');
+        }
+      } else {
+        terminalLog('SYSTEM', 'No server project is active — running a full rebuild.', 'warn');
+      }
       await beginAutoProjectBuild(prompt);
     }
 
