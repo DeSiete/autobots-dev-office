@@ -120,6 +120,7 @@ try {
     networkImagesAllowed = process.env.AUTOBOTS_NETWORK_IMAGES !== 'false';
   }
 } catch (_) {}
+let autoRetry = process.env.AUTOBOTS_AUTO_RETRY === 'true';
 
 function loadBotModels() {
   try {
@@ -129,6 +130,7 @@ function loadBotModels() {
         networkImagesAllowed = parsed.allowNetworkImages;
       }
       if (parsed && parsed.botEnabled) botEnabled = sanitizeBotEnabled(parsed.botEnabled);
+      if (parsed && typeof parsed.autoRetry === 'boolean' && process.env.AUTOBOTS_AUTO_RETRY === undefined) autoRetry = parsed.autoRetry;
       return sanitizeBotModels(parsed.botModels);
     }
   } catch (_) {}
@@ -137,6 +139,16 @@ function loadBotModels() {
 
 let botEnabled = defaultBotEnabled();
 let botModels = loadBotModels();
+
+function configuredStageRetryCount() {
+  const configured = Number(process.env.AUTOBOTS_STAGE_RETRIES || 1);
+  if (!Number.isFinite(configured)) return 1;
+  return Math.max(0, Math.min(5, Math.floor(configured)));
+}
+
+function stageAutoRetryCount() {
+  return autoRetry ? configuredStageRetryCount() : 0;
+}
 
 function imagePolicyActive() {
   return networkImagesAllowed;
@@ -213,7 +225,7 @@ async function verifyExternalImages(html) {
 
 async function saveBotModels() {
   try {
-    await fs.writeFile(CONFIG_PATH, JSON.stringify({ botModels, botEnabled, allowNetworkImages: networkImagesAllowed }, null, 2), 'utf8');
+    await fs.writeFile(CONFIG_PATH, JSON.stringify({ botModels, botEnabled, allowNetworkImages: networkImagesAllowed, autoRetry }, null, 2), 'utf8');
   } catch (_) {}
 }
 
@@ -1211,41 +1223,53 @@ async function runPersona(project, agent, system, user, fallback, options = {}) 
   const startedAt = Date.now();
   addEvent(project, agent, 'Started: ' + action + (cfg.provider === 'devin' ? ' [' + modelUsed + ']' : ''), 'bot');
   beginLiveOutput(project, agent, action, modelUsed);
-  const controller = new AbortController();
   if (!project.abortControllers) project.abortControllers = new Set();
-  project.abortControllers.add(controller);
-  try {
-    const result = await callModel(system, user, {
-      ...options,
-      signal: controller.signal,
-      agent,
-      onProgress: chunk => appendLiveOutput(project, agent, chunk)
-    });
-    throwIfCancelled(project);
-    finishLiveOutput(project, agent, result, 'complete');
-    recordModelStat(project, agent, action, modelUsed, Date.now() - startedAt, 'ok');
-    addEvent(project, agent, 'Completed: ' + action + ' in ' + ((Date.now() - startedAt) / 1000).toFixed(1) + 's', 'ok');
-    return result;
-  } catch (err) {
-    if (project.cancelRequested || err.name === 'AbortError') {
-      finishLiveOutput(project, agent, null, 'cancelled');
-      throw buildCancelledError();
+
+  let attempt = 0;
+  for (;;) {
+    attempt++;
+    const controller = new AbortController();
+    const attemptStartedAt = Date.now();
+    project.abortControllers.add(controller);
+    try {
+      const result = await callModel(system, user, {
+        ...options,
+        signal: controller.signal,
+        agent,
+        onProgress: chunk => appendLiveOutput(project, agent, chunk)
+      });
+      throwIfCancelled(project);
+      finishLiveOutput(project, agent, result, 'complete');
+      recordModelStat(project, agent, action, modelUsed, Date.now() - attemptStartedAt, 'ok');
+      addEvent(project, agent, 'Completed: ' + action + ' in ' + ((Date.now() - startedAt) / 1000).toFixed(1) + 's' + (attempt > 1 ? ' after ' + (attempt - 1) + ' immediate retry' + (attempt === 2 ? '' : 's') : ''), 'ok');
+      return result;
+    } catch (err) {
+      if (project.cancelRequested || err.name === 'AbortError') {
+        finishLiveOutput(project, agent, null, 'cancelled');
+        throw buildCancelledError();
+      }
+      const retriesAllowed = cfg.provider === 'mock' ? 0 : stageAutoRetryCount();
+      if (attempt <= retriesAllowed) {
+        recordModelStat(project, agent, action, modelUsed, Date.now() - attemptStartedAt, 'error');
+        addEvent(project, agent, 'Error during ' + action + ' (' + safeError(err) + '); auto retrying immediately — retry ' + attempt + '/' + retriesAllowed + '.', 'warn');
+        continue;
+      }
+      finishLiveOutput(project, agent, null, 'error');
+      markProjectDegraded(project, agent, action, err);
+      if (options.required) {
+        recordModelStat(project, agent, action, modelUsed, Date.now() - attemptStartedAt, 'error');
+        addEvent(project, agent, 'Required model artifact failed (' + safeError(err) + '); deterministic fallback is not accepted for this stage.', 'err');
+        throw err;
+      }
+      recordModelStat(project, agent, action, modelUsed, Date.now() - attemptStartedAt, 'fallback');
+      addEvent(project, agent, 'Model unavailable or failed (' + safeError(err) + '); using deterministic fallback.', 'warn');
+      const fallbackValue = typeof fallback === 'function' ? fallback() : fallback;
+      await new Promise(resolve => setTimeout(resolve, 420));
+      throwIfCancelled(project);
+      return fallbackValue;
+    } finally {
+      project.abortControllers.delete(controller);
     }
-    finishLiveOutput(project, agent, null, 'error');
-    markProjectDegraded(project, agent, action, err);
-    if (options.required) {
-      recordModelStat(project, agent, action, modelUsed, Date.now() - startedAt, 'error');
-      addEvent(project, agent, 'Required model artifact failed (' + safeError(err) + '); deterministic fallback is not accepted for this stage.', 'err');
-      throw err;
-    }
-    recordModelStat(project, agent, action, modelUsed, Date.now() - startedAt, 'fallback');
-    addEvent(project, agent, 'Model unavailable or failed (' + safeError(err) + '); using deterministic fallback.', 'warn');
-    const fallbackValue = typeof fallback === 'function' ? fallback() : fallback;
-    await new Promise(resolve => setTimeout(resolve, 420));
-    throwIfCancelled(project);
-    return fallbackValue;
-  } finally {
-    project.abortControllers.delete(controller);
   }
 }
 
@@ -1284,6 +1308,10 @@ async function loadPersistedProjects() {
       if (!project.id) project.id = entry.name;
       const fileNames = Array.isArray(project.files) ? project.files : [];
       project.files = {};
+      if (project.external && project.externalPath && !fsSync.existsSync(project.externalPath)) {
+        project.status = 'error';
+        project.stageLabel = 'External folder no longer exists: ' + project.externalPath;
+      }
       for (const filePath of fileNames) {
         const normalized = path.normalize(String(filePath)).replace(/^([.][.][\/\\])+/, '');
         const target = path.join(projectRoot, normalized);
@@ -1548,11 +1576,25 @@ function launchReel(project, designText, specText) {
   fsSync.mkdirSync(assetsDir, { recursive: true });
   const promptText = reelAgentPrompt(designText, specText);
   addEvent(project, 'REEL', 'Hired — motion-graphics rendering started in parallel with the build.', 'bot');
-  return callDevinCliAgent(project, 'REEL', promptText, {
-    action: 'hero video rendering',
-    workDir: projectRoot,
-    timeoutMs: Number(process.env.REEL_TIMEOUT_MS || 540000)
-  }).then(output => ({ ok: true, output })).catch(err => ({ ok: false, error: err }));
+  return (async () => {
+    for (let retry = 0; ; retry++) {
+      try {
+        const output = await callDevinCliAgent(project, 'REEL', promptText, {
+          action: 'hero video rendering',
+          workDir: projectRoot,
+          timeoutMs: Number(process.env.REEL_TIMEOUT_MS || 540000)
+        });
+        return { ok: true, output };
+      } catch (err) {
+        if (err && err.code === 'BUILD_CANCELLED') throw err;
+        if (retry < stageAutoRetryCount()) {
+          addEvent(project, 'REEL', 'Error during hero video rendering (' + safeError(err) + '); auto retrying immediately — retry ' + (retry + 1) + '/' + stageAutoRetryCount() + '.', 'warn');
+          continue;
+        }
+        return { ok: false, error: err };
+      }
+    }
+  })();
 }
 
 async function collectReelResult(project, reelPromise) {
@@ -2054,6 +2096,72 @@ function revisionFallbackBrief(feedback) {
   });
 }
 
+// External-project revisions: the user opened their own folder (e.g. a GitHub download).
+// Instead of the HTML-artifact pipeline, FORGE runs in agent mode with tool access
+// confined to that folder, editing real files in place. If the folder is a git repo,
+// a snapshot commit is made first so every revision is reversible.
+async function runExternalRevision(project, feedback) {
+  if (project.status === 'running') return;
+  project.status = 'running';
+  project.cancelRequested = false;
+  project.updatedAt = new Date().toISOString();
+  const revisionNumber = (Array.isArray(project.revisions) ? project.revisions.length : 0) + 1;
+  if (!Array.isArray(project.revisions)) project.revisions = [];
+  const revisionRecord = {
+    n: revisionNumber,
+    feedback,
+    at: new Date().toISOString(),
+    status: 'running',
+    external: true
+  };
+  project.revisions.push(revisionRecord);
+  addEvent(project, 'YOU', 'Revision ' + revisionNumber + ' requested on external project: ' + feedback, 'cmd');
+  setStage(project, 'external-revision', 'Revision ' + revisionNumber + ' — FORGE editing your project files directly', 'FORGE', 'Agent mode: reading, editing, and writing files inside ' + project.externalPath);
+  try {
+    const isGitRepo = fsSync.existsSync(path.join(project.externalPath, '.git'));
+    if (isGitRepo) {
+      addEvent(project, 'GITBOT', 'Git repository detected — taking a safety snapshot before the revision.', 'bot');
+      await runCommand('git', ['-C', project.externalPath, 'add', '-A'], { timeoutMs: 30000 }).catch(() => null);
+      const ci = await runCommand('git', ['-C', project.externalPath, 'commit', '-m', 'autobots: snapshot before revision ' + revisionNumber, '--allow-empty'], { timeoutMs: 30000 }).catch(() => null);
+      if (ci && ci.ok) addEvent(project, 'GITBOT', 'Snapshot committed — you can roll back with git if the revision goes wrong.', 'ok');
+    }
+    const promptText = [
+      'You are FORGE, the senior developer of the Autobots office, working in agent mode with tool access inside this project directory.',
+      '',
+      'This is the user\'s OWN project (for example downloaded from GitHub) — it was not generated by us. Respect its structure, conventions, and dependencies.',
+      '',
+      'THE USER REQUESTS THIS CHANGE:',
+      feedback,
+      '',
+      'Rules:',
+      '- Work only inside this directory. Never read or write files outside it.',
+      '- Read the relevant files first. Understand how the project is structured before changing anything.',
+      '- Modify files in place, in the project\'s own style. Create new files only when the change genuinely requires them.',
+      '- Do not install global dependencies or run destructive commands. Do not delete files unless the request explicitly requires it.',
+      '- If the project needs a dev server or build step, mention it in your summary — do not run long-lived servers.',
+      '- When finished, end with a concise summary: what changed, which files, and what the user should verify.'
+    ].join('\n');
+    const output = await callDevinCliAgent(project, 'FORGE', promptText, {
+      workDir: project.externalPath,
+      action: 'external project revision',
+      timeoutMs: Number(process.env.DEVIN_EXTERNAL_TIMEOUT_MS || 900000)
+    });
+    revisionRecord.status = 'complete';
+    revisionRecord.summary = String(output || '').slice(-2000);
+    addEvent(project, 'FORGE', 'External revision complete. ' + String(output || '').trim().slice(-500), 'ok');
+    setStage(project, 'external-ready', 'External project — ready for the next revision', 'FORGE', 'Idle.');
+    project.status = 'complete';
+  } catch (err) {
+    revisionRecord.status = 'failed';
+    revisionRecord.error = safeError(err);
+    addEvent(project, 'FORGE', 'External revision failed: ' + safeError(err), 'err');
+    project.status = 'complete';
+    setStage(project, 'external-ready', 'External project — revision failed, ready to retry', 'FORGE', 'Idle.');
+  }
+  project.updatedAt = new Date().toISOString();
+  await persistProject(project).catch(() => null);
+}
+
 async function runRevision(project, feedback, target, options = {}) {
   const priorStatus = project.status === 'running' ? 'complete' : project.status;
   const previousHtml = project.files['app/index.html'] || '';
@@ -2447,7 +2555,7 @@ async function handleApi(req, res, url) {
   }
 
   if (url.pathname === '/api/config' && req.method === 'GET') {
-    sendJson(res, 200, { ok: true, botModels, botEnabled, coreBots: CORE_BOTS, tiers: BOT_MODEL_TIERS, roster: BOT_ROSTER, defaults: defaultBotModels(), allowNetworkImages: networkImagesAllowed });
+    sendJson(res, 200, { ok: true, botModels, botEnabled, coreBots: CORE_BOTS, tiers: BOT_MODEL_TIERS, roster: BOT_ROSTER, defaults: defaultBotModels(), allowNetworkImages: networkImagesAllowed, autoRetry, stageRetries: configuredStageRetryCount() });
     return true;
   }
 
@@ -2461,8 +2569,9 @@ async function handleApi(req, res, url) {
     botModels = sanitizeBotModels({ ...botModels, ...(payload.botModels || {}) });
     if (payload.botEnabled && typeof payload.botEnabled === 'object') botEnabled = sanitizeBotEnabled({ ...botEnabled, ...payload.botEnabled });
     if (typeof payload.allowNetworkImages === 'boolean') networkImagesAllowed = payload.allowNetworkImages;
+    if (typeof payload.autoRetry === 'boolean') autoRetry = payload.autoRetry;
     await saveBotModels();
-    sendJson(res, 200, { ok: true, botModels });
+    sendJson(res, 200, { ok: true, botModels, autoRetry, stageRetries: configuredStageRetryCount() });
     return true;
   }
 
@@ -2480,6 +2589,8 @@ async function handleApi(req, res, url) {
       realAgents: cfg.provider !== 'mock',
       projects: projects.size,
       execution: cfg.provider === 'devin' ? 'local-devin-cli' : 'api',
+      autoRetry,
+      stageRetries: configuredStageRetryCount(),
       localUrl: 'http://' + HOST + ':' + PORT
     });
     return true;
@@ -2533,6 +2644,79 @@ async function handleApi(req, res, url) {
     return true;
   }
 
+  if (url.pathname === '/api/open-folder' && req.method === 'POST') {
+    if (!requireOfficeClient(req, res)) return true;
+    let payload;
+    try { payload = JSON.parse(await readBody(req) || '{}'); } catch (_) {
+      sendJson(res, 400, { error: 'invalid JSON body' });
+      return true;
+    }
+    const folderPath = String(payload.path || '').trim();
+    if (!folderPath) {
+      sendJson(res, 400, { error: 'path is required' });
+      return true;
+    }
+    const resolved = path.resolve(folderPath);
+    const rootNorm = path.resolve(ROOT);
+    const buildsNorm = path.resolve(ROOT, 'builds');
+    if (resolved === rootNorm || resolved.startsWith(buildsNorm + path.sep) || resolved === buildsNorm) {
+      sendJson(res, 400, { error: 'that folder belongs to the Autobots office itself — pick an external project folder' });
+      return true;
+    }
+    if (resolved === path.parse(resolved).root) {
+      sendJson(res, 400, { error: 'cannot open a filesystem root as a project' });
+      return true;
+    }
+    let stat;
+    try { stat = await fs.stat(resolved); } catch (_) {
+      sendJson(res, 404, { error: 'folder not found: ' + resolved });
+      return true;
+    }
+    if (!stat.isDirectory()) {
+      sendJson(res, 400, { error: 'path is not a folder' });
+      return true;
+    }
+    const existing = Array.from(projects.values()).find(p => p.external && p.externalPath === resolved);
+    if (existing) {
+      sendJson(res, 200, { id: existing.id, name: existing.name, external: true, alreadyOpen: true });
+      return true;
+    }
+    const id = crypto.randomUUID().slice(0, 8);
+    const folderName = path.basename(resolved);
+    const hasIndex = fsSync.existsSync(path.join(resolved, 'index.html'));
+    const hasGit = fsSync.existsSync(path.join(resolved, '.git'));
+    const project = {
+      id,
+      prompt: 'External project opened from ' + resolved,
+      name: String(payload.name || folderName).slice(0, 60),
+      type: 'external',
+      provider: providerConfig().provider,
+      status: 'complete',
+      stage: 'external-ready',
+      stageLabel: 'External project — ready for revisions',
+      activeAgent: null,
+      external: true,
+      externalPath: resolved,
+      files: {},
+      events: [],
+      live: {},
+      cancelRequested: false,
+      abortControllers: new Set(),
+      degraded: false,
+      degradedReasons: [],
+      revisions: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+    projects.set(id, project);
+    addEvent(project, 'SYSTEM', 'External project opened: ' + resolved, 'ok');
+    addEvent(project, 'SYSTEM', (hasIndex ? 'index.html found — preview is live.' : 'No index.html at the folder root — preview will 404 until one exists, but revisions still work.') + (hasGit ? ' Git repo detected — revisions get automatic safety snapshots.' : ''), hasIndex ? 'ok' : 'warn');
+    addEvent(project, 'FORGE', 'Ready. Describe any change in the terminal and I will edit the files directly in your folder.', 'bot');
+    await persistProject(project).catch(() => null);
+    sendJson(res, 201, { id, name: project.name, external: true, hasIndex, hasGit });
+    return true;
+  }
+
   const reviseMatch = url.pathname.match(/^\/api\/project\/([a-z0-9-]+)\/revise$/i);
   if (reviseMatch && req.method === 'POST') {
     if (!requireOfficeClient(req, res)) return true;
@@ -2557,6 +2741,12 @@ async function handleApi(req, res, url) {
     }
     if (feedback.length > MAX_PROMPT_CHARS) {
       sendJson(res, 413, { error: 'feedback is too long' });
+      return true;
+    }
+    if (project.external) {
+      addEvent(project, 'SYSTEM', 'Revision request accepted — FORGE will edit the project files directly in your folder.', 'ok');
+      setImmediate(() => runExternalRevision(project, feedback));
+      sendJson(res, 202, { id: project.id, status: 'running', external: true, revision: (Array.isArray(project.revisions) ? project.revisions.length : 0) + 1 });
       return true;
     }
     if (!project.files || !project.files['app/index.html']) {
@@ -2893,6 +3083,29 @@ async function serveProjectPreview(req, res, url) {
   }
   const subPath = parts.slice(2).map(p => decodeURIComponent(p)).join('/');
   const isHtmlRequest = !subPath || subPath === 'index.html';
+  const projectEarly = projects.get(projectId);
+
+  if (projectEarly && projectEarly.external) {
+    const baseDir = path.resolve(projectEarly.externalPath);
+    const relPath = subPath || 'index.html';
+    const target = path.normalize(path.join(baseDir, relPath));
+    if (!target.startsWith(baseDir)) {
+      res.writeHead(403); res.end('forbidden');
+      return true;
+    }
+    try {
+      const data = await fs.readFile(target);
+      res.writeHead(200, {
+        'content-type': MIME[path.extname(target).toLowerCase()] || 'application/octet-stream',
+        'cache-control': 'no-store'
+      });
+      res.end(data);
+    } catch (_) {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('not found in external project: ' + relPath);
+    }
+    return true;
+  }
 
   if (!isHtmlRequest) {
     const appRoot = path.join(ROOT, 'builds', projectId, 'app');

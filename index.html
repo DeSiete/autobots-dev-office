@@ -794,12 +794,17 @@
                 <button id="btnRetryBuild" title="Repair the damage in this project — skips the full pipeline and sends known defects straight to the specialists. Full rebuild only if there is nothing to heal." class="px-2.5 py-1 rounded-md bg-amber-800/80 hover:bg-amber-700 text-amber-100 font-semibold border border-amber-500/40 opacity-40 cursor-not-allowed" disabled>Retry</button>
                 <button id="btnAutoRetryBuild" title="Automatically retry failures immediately — server build errors retry the project, and individual bot errors retry their current task" aria-pressed="false" class="px-2.5 py-1 rounded-md bg-slate-700 hover:bg-slate-600 text-white font-semibold border border-slate-500/40">Auto Retry</button>
               </div>
+              <div class="output-action-group" aria-label="Terminal controls">
+                <button id="btnClearTerminal" title="Clear the Build Monitor terminal log" class="px-2.5 py-1 rounded-md bg-slate-700 hover:bg-slate-600 text-slate-100 font-semibold border border-slate-500/40">Clear</button>
+              </div>
               <div class="output-action-group" aria-label="Export app">
                 <button id="btnDownloadApp" title="Download a standalone HTML app" class="px-2.5 py-1 rounded-md bg-emerald-800/90 hover:bg-emerald-700 text-emerald-100 font-semibold border border-emerald-500/40">Download HTML</button>
               </div>
               <details class="output-menu">
                 <summary title="More project actions"><span>Project</span><span class="menu-caret" aria-hidden="true">▾</span></summary>
                 <div class="output-menu-panel" role="menu" aria-label="Project actions">
+                  <button id="btnOpenFolder" title="Open an external project folder (e.g. a GitHub download) so the bots can edit it directly" class="px-2.5 py-1 rounded-md bg-teal-800 hover:bg-teal-700 text-teal-100 font-semibold border border-teal-500/40">Open Folder</button>
+                  <div class="output-menu-separator" aria-hidden="true"></div>
                   <button id="btnSaveProject" title="Save a project snapshot" class="px-2.5 py-1 rounded-md bg-sky-800/80 hover:bg-sky-700 text-sky-100 font-semibold border border-sky-500/40 opacity-40 cursor-not-allowed" disabled>Save snapshot</button>
                   <button id="btnSaveFiles" title="Download all generated files as a ZIP" class="px-2.5 py-1 rounded-md bg-violet-800/80 hover:bg-violet-700 text-violet-100 font-semibold border border-violet-500/40 opacity-40 cursor-not-allowed" disabled>Download ZIP</button>
                   <div class="output-menu-separator" aria-hidden="true"></div>
@@ -2763,6 +2768,7 @@
     const btnStopBuildEl = document.getElementById('btnStopBuild');
     const btnRetryBuildEl = document.getElementById('btnRetryBuild');
     const btnAutoRetryBuildEl = document.getElementById('btnAutoRetryBuild');
+    const btnClearTerminalEl = document.getElementById('btnClearTerminal');
     const btnSaveProjectEl = document.getElementById('btnSaveProject');
     const btnSaveFilesEl = document.getElementById('btnSaveFiles');
     const btnDeleteProjectEl = document.getElementById('btnDeleteProject');
@@ -3535,7 +3541,7 @@
     function refreshPreview() {
       if (!previewFrameEl) return;
       updatePreviewScale();
-      if (outputState.generatedApp) {
+      if (outputState.generatedApp || outputState.external) {
         const localUrl = currentProjectPreviewUrl();
         if (localUrl) {
           previewFrameEl.removeAttribute('srcdoc');
@@ -4215,6 +4221,7 @@
         liveStreamSupported = Object.prototype.hasOwnProperty.call(project, 'live');
         outputState.activeFile = outputState.files['app/index.html'] ? 'app/index.html' : (outputState.files['SPEC.md'] ? 'SPEC.md' : Object.keys(outputState.files)[0] || null);
         outputState.generatedApp = outputState.files['app/index.html'] || '';
+        outputState.external = !!project.external;
         currentServerProjectId = project.id;
         activeServerProjectId = null;
         projectNameBadgeEl.textContent = outputState.project.name + (project.degraded ? ' • degraded' : '');
@@ -4771,6 +4778,10 @@
 
     if (btnStopBuildEl) btnStopBuildEl.addEventListener('click', stopCurrentBuild);
     if (btnRetryBuildEl) btnRetryBuildEl.addEventListener('click', retryCurrentBuild);
+    if (btnClearTerminalEl) btnClearTerminalEl.addEventListener('click', () => {
+      terminalPaneEl.innerHTML = '';
+      terminalPaneEl.scrollTop = 0;
+    });
     if (btnAutoRetryBuildEl) btnAutoRetryBuildEl.addEventListener('click', async () => {
       autoRetryEnabled = !autoRetryEnabled;
       try {
@@ -4813,6 +4824,27 @@
         terminalLog('SYSTEM', label + ' failed: ' + err.message, 'err');
       }
     }
+    const btnOpenFolderEl = document.getElementById('btnOpenFolder');
+    if (btnOpenFolderEl) btnOpenFolderEl.addEventListener('click', async () => {
+      const input = window.prompt('Full path to the project folder (e.g. C:\\Users\\you\\Downloads\\my-repo):');
+      if (!input || !input.trim()) return;
+      terminalLog('SYSTEM', 'Opening external folder: ' + input.trim(), 'info');
+      try {
+        const response = await fetch('/api/open-folder', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-autobots-client': 'office-terminal' },
+          body: JSON.stringify({ path: input.trim() })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status));
+        terminalLog('SYSTEM', 'External project opened as ' + data.name + ' (' + data.id + ')' + (data.hasGit ? ' — git repo detected, revisions auto-snapshot' : '') + '.', 'ok');
+        terminalLog('FORGE', 'Type any change request in the terminal — I will edit the files directly in your folder.', 'info');
+        await restoreLatestServerProject();
+      } catch (err) {
+        terminalLog('SYSTEM', 'Open folder failed: ' + err.message, 'err');
+      }
+    });
+
     const btnPushGithubEl = document.getElementById('btnPushGithub');
     const btnDeployFirebaseEl = document.getElementById('btnDeployFirebase');
     if (btnPushGithubEl) btnPushGithubEl.addEventListener('click', () => publishProject('/push', 'GitHub push'));
