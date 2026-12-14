@@ -3,7 +3,7 @@ const fs = require('fs/promises');
 const fsSync = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { spawn, spawnSync } = require('child_process');
+const { spawn } = require('child_process');
 
 const ROOT = __dirname;
 
@@ -196,8 +196,8 @@ function escalatedTier(baseTier, steps) {
 
 function resolveBotModel(options, cfg) {
   if (options.tierOverride && cfg.provider === 'devin' && BOT_MODEL_TIERS.includes(options.tierOverride)) return options.tierOverride;
-  if (options.agent && botModels[options.agent] && cfg.provider === 'devin') return botModels[options.agent];
   if (options.fast && cfg.fastModel) return cfg.fastModel;
+  if (options.agent && botModels[options.agent] && cfg.provider === 'devin') return botModels[options.agent];
   return cfg.model;
 }
 
@@ -1636,7 +1636,9 @@ async function runBuild(project) {
     const forgeRetryContext = 'Retry generation in fast recovery mode. Produce a smaller but still polished, complete, product-specific standalone HTML artifact. Use concise CSS/JS so the response can finish quickly, but preserve real visual design and the core interactive workflow. Do not use a generic workflow board, checklist, or task template.\n\nSPEC:\n' + planMarkdown(plan, project.prompt).slice(0, 9000) + '\n\nUX summary:\n' + uxText.slice(0, 5500) + '\n\nDESIGN summary:\n' + designText.slice(0, 5500);
 
     const usingMockProvider = providerConfig().provider === 'mock';
-    const forgeTimeoutMs = Number(process.env.DEVIN_FORGE_TIMEOUT_MS || 600000);
+    const tierSpeedFactor = { 'swe-2-1-low': 1, 'swe-2-1-medium': 1.25, 'swe-2-1': 1.5, 'swe-2-1-high': 1.8, 'swe-2-1-xhigh': 2.2, 'swe-2-1-max': 2.6 };
+    const forgeTier = botModels.FORGE || 'swe-2-1-medium';
+    const forgeTimeoutMs = Number(process.env.DEVIN_FORGE_TIMEOUT_MS || 0) || Math.round(600000 * (tierSpeedFactor[forgeTier] || 1.25));
     const forgeRetryTimeoutMs = Number(process.env.DEVIN_FORGE_RETRY_TIMEOUT_MS || 300000);
     const generationFailures = [];
     let html = '';

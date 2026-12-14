@@ -1,14 +1,17 @@
 {
   "botModels": {
-    "DIRECTOR": "swe-2-1-max",
-    "ORACLE": "swe-2-1-max",
-    "FLOW": "swe-2-1-max",
-    "PIXEL": "swe-2-1-max",
-    "FORGE": "swe-2-1-max",
-    "SENTRY": "swe-2-1-max",
-    "SHIELD": "swe-2-1-max",
-    "SCRIBE": "swe-2-1-max",
-    "DEPLOY": "swe-2-1-max"
+    "DIRECTOR": "swe-2-1-medium",
+    "ORACLE": "swe-2-1-low",
+    "FLOW": "swe-2-1-low",
+    "PIXEL": "swe-2-1-low",
+    "PRISM": "swe-2-1-high",
+    "FORGE": "swe-2-1-medium",
+    "REEL": "swe-2-1-medium",
+    "SENTRY": "swe-2-1-medium",
+    "SHIELD": "swe-2-1-low",
+    "SCRIBE": "swe-2-1-low",
+    "DEPLOY": "swe-2-1-low",
+    "GITBOT": "swe-2-1-low"
   },
   "allowNetworkImages": true
 }
