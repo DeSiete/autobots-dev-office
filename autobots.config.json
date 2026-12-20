@@ -1,19 +1,19 @@
 {
   "botModels": {
-    "DIRECTOR": "swe-2-flash-max",
-    "ORACLE": "swe-2-flash-max",
-    "FLOW": "swe-2-flash-max",
-    "PIXEL": "swe-2-flash-max",
-    "PRISM": "swe-2-flash-max",
-    "FORGE": "swe-2-flash-max",
-    "STYLER": "swe-2-flash-max",
-    "CIRCUIT": "swe-2-flash-max",
-    "REEL": "swe-2-flash-max",
-    "SENTRY": "swe-2-flash-max",
-    "SHIELD": "swe-2-flash-max",
-    "SCRIBE": "swe-2-flash-max",
-    "DEPLOY": "swe-2-flash-max",
-    "GITBOT": "swe-2-flash-max"
+    "DIRECTOR": "swe-2-flash-medium",
+    "ORACLE": "swe-2-flash-medium",
+    "FLOW": "swe-2-flash-medium",
+    "PIXEL": "swe-2-flash-medium",
+    "PRISM": "swe-2-flash-medium",
+    "FORGE": "swe-2-flash-medium",
+    "STYLER": "swe-2-flash-medium",
+    "CIRCUIT": "swe-2-flash-medium",
+    "REEL": "swe-2-flash-medium",
+    "SENTRY": "swe-2-flash-medium",
+    "SHIELD": "swe-2-flash-medium",
+    "SCRIBE": "swe-2-flash-medium",
+    "DEPLOY": "swe-2-flash-medium",
+    "GITBOT": "swe-2-flash-medium"
   },
   "botEnabled": {
     "DIRECTOR": true,
@@ -32,5 +32,5 @@
     "GITBOT": false
   },
   "allowNetworkImages": true,
-  "autoRetry": false
+  "autoRetry": true
 }
